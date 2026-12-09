@@ -211,6 +211,24 @@
       </div>
 
       <div class="ins-section">
+        <div class="ins-label">设备</div>
+        <div class="device-row">
+          <button class="device-btn" data-device="phone" title="390 × 844"><svg><use href="#i-phone"/></svg>手机</button>
+          <button class="device-btn" data-device="tablet" title="768 × 1024"><svg><use href="#i-tablet"/></svg>平板</button>
+          <button class="device-btn" data-device="desktop" title="1440 × 900"><svg><use href="#i-monitor"/></svg>电脑</button>
+        </div>
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">画板背景</div>
+        <div class="fill-row">
+          <span class="color-chip" id="bgChip"></span>
+          <input id="bgHex" value="#FFFFFF" spellcheck="false">
+        </div>
+        <div class="swatches bg-swatches" id="bgSwatches"></div>
+      </div>
+
+      <div class="ins-section">
         <div class="align-row">
           <button data-align="left" title="左对齐"><svg><use href="#i-align-left"/></svg></button>
           <button data-align="center" title="居中"><svg><use href="#i-align-center"/></svg></button>
@@ -235,7 +253,7 @@
         <input class="range" id="radiusRange" type="range" min="0" max="32" step="1" value="0">
       </div>
 
-      <div class="ins-section">
+      <div class="ins-section" id="fillSection">
         <div class="ins-label">填充</div>
         <div class="fill-row">
           <span class="color-chip" id="fillChip"></span>
@@ -278,6 +296,12 @@
     <div class="ctx-sep"></div>
     <button class="ctx-item" data-act="prefab"><svg><use href="#i-bookmark"/></svg>存为预制件</button>
     <button class="ctx-item" data-act="delete"><svg><use href="#i-trash"/></svg>删除<kbd>⌫</kbd></button>
+  </div>
+
+  <div class="ctx-menu hide" id="devicePop">
+    <button class="ctx-item" data-device="phone"><svg><use href="#i-phone"/></svg>手机<em>390 × 844</em></button>
+    <button class="ctx-item" data-device="tablet"><svg><use href="#i-tablet"/></svg>平板<em>768 × 1024</em></button>
+    <button class="ctx-item" data-device="desktop"><svg><use href="#i-monitor"/></svg>电脑<em>1440 × 900</em></button>
   </div>
 </div>
 

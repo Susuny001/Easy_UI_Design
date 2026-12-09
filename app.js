@@ -19,6 +19,8 @@ const layerList = $('#layerList');
 const overlay = $('#selOverlay');
 const sizeTag = $('#sizeTag');
 const toastEl = $('#toast');
+const ctxMenu = $('#ctxMenu');
+const devicePop = $('#devicePop');
 const docRoot = document.body;
 
 let scale = 1;
@@ -321,7 +323,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   const mod = e.metaKey || e.ctrlKey;
   if ((e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); $('#delBtn').click(); }
-  if (e.key === 'Escape') { hideCtx(); select($$('.frame')[0]); }
+  if (e.key === 'Escape') { hideCtx(); hideDevicePop(); select($$('.frame')[0]); }
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'c') { e.preventDefault(); copySelected(); return; }
   if (mod && k === 'v') { e.preventDefault(); pasteClipboard(); return; }
@@ -343,6 +345,76 @@ const fFont = $('#fFont');
 const fWeight = $('#fWeight');
 const FILLS = ['#FFFFFF', '#F7F7F4', '#1B1B1E', '#1F6FEB', '#3AA274', '#D29A3A', '#D2697A'];
 const TEXTS = ['#17171A', '#3D3D39', '#8A8A83', '#1F6FEB', '#3AA274', '#D29A3A', '#D2697A'];
+const BG_COLORS = ['#FFFFFF', '#F7F7F4', '#F2F2EF', '#1B1B1E', '#EEF3FD', '#E8F3EE', '#FBF0E4', '#F7E9EC'];
+const DEVICES = {
+  phone: { name: '手机', w: 390, h: 844 },
+  tablet: { name: '平板', w: 768, h: 1024 },
+  desktop: { name: '电脑', w: 1440, h: 900 }
+};
+let lastDevice = 'phone';
+
+const bgHex = $('#bgHex');
+const bgChip = $('#bgChip');
+const bgSwatches = $('#bgSwatches');
+
+$('#bgSwatches').innerHTML = BG_COLORS.map(c =>
+  `<button class="sw" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('');
+
+function artboardOf(el) {
+  if (!el) return $$('.frame')[0] || null;
+  return el.classList.contains('frame') ? el : frameOf(el);
+}
+
+function syncArtboard() {
+  const fr = artboardOf(selected);
+  if (!fr) return;
+  const bg = toHex(getComputedStyle(fr).backgroundColor) || '#FFFFFF';
+  bgHex.value = bg;
+  bgChip.style.background = bg === '—' ? 'transparent' : bg;
+  $$('.sw', bgSwatches).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === bg.toUpperCase()));
+  const w = fr.offsetWidth;
+  const h = fr.offsetHeight;
+  $$('.device-btn').forEach(b => {
+    const d = DEVICES[b.dataset.device];
+    b.classList.toggle('is-on', d.w === w && d.h === h);
+  });
+}
+
+function applyDevice(key) {
+  const d = DEVICES[key];
+  const fr = artboardOf(selected);
+  if (!d || !fr) return;
+  lastDevice = key;
+  fr.style.width = d.w + 'px';
+  fr.style.height = d.h + 'px';
+  updateFrameLabels();
+  pushHistory();
+  fit();
+  select(fr);
+  syncArtboard();
+  toast('已切换为' + d.name + '画板');
+}
+
+$$('.device-btn').forEach(b => b.addEventListener('click', () => applyDevice(b.dataset.device)));
+
+bgSwatches.addEventListener('click', e => {
+  const b = e.target.closest('.sw');
+  const fr = artboardOf(selected);
+  if (!b || !fr) return;
+  fr.style.backgroundColor = b.dataset.color;
+  pushHistory();
+  syncArtboard();
+});
+bgHex.addEventListener('change', e => {
+  const fr = artboardOf(selected);
+  if (!fr) return;
+  let v = e.target.value.trim();
+  if (!v.startsWith('#')) v = '#' + v;
+  if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('颜色格式无效'); return; }
+  fr.style.backgroundColor = v;
+  pushHistory();
+  syncArtboard();
+});
 
 $('#fillSwatches').innerHTML = FILLS.map(c =>
   `<button class="sw" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('');
@@ -363,6 +435,7 @@ function updateInspector() {
   const isFrame = el.classList.contains('frame');
   const name = el.dataset.name || '图层';
   selName.textContent = name;
+  $('#fillSection').classList.toggle('hide', isFrame);
   const fr = frameOf(el);
   selPath.textContent = isFrame ? `页面 1 / ${name}` : `页面 1 / ${fr.dataset.name} / ${name}`;
 
@@ -393,6 +466,7 @@ function updateInspector() {
 
   const align = cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' ? 'right' : 'left';
   $$('.align-row button').forEach(b => b.classList.toggle('is-on', b.dataset.align === align));
+  syncArtboard();
 }
 
 $('#fWidth').addEventListener('change', e => {
@@ -400,6 +474,7 @@ $('#fWidth').addEventListener('change', e => {
   selected.style.width = Math.max(8, +e.target.value) + 'px';
   if (selected.classList.contains('frame')) { updateFrameLabels(); updateSceneSize(); }
   updateOverlay();
+  syncArtboard();
   pushHistory();
 });
 $('#fHeight').addEventListener('change', e => {
@@ -407,6 +482,7 @@ $('#fHeight').addEventListener('change', e => {
   selected.style.height = Math.max(8, +e.target.value) + 'px';
   if (selected.classList.contains('frame')) { updateFrameLabels(); updateSceneSize(); }
   updateOverlay();
+  syncArtboard();
   pushHistory();
 });
 $('#fX').addEventListener('change', e => {
@@ -442,6 +518,7 @@ fillHex.addEventListener('change', e => {
   fillChip.style.background = v;
   $$('.sw', $('#fillSwatches')).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === v.toUpperCase()));
   pushHistory();
+  syncArtboard();
 });
 $('#fillSwatches').addEventListener('click', e => {
   const b = e.target.closest('.sw');
@@ -452,6 +529,7 @@ $('#fillSwatches').addEventListener('click', e => {
   $$('.sw', $('#fillSwatches')).forEach(n => n.classList.remove('is-on'));
   b.classList.add('is-on');
   pushHistory();
+  syncArtboard();
 });
 $('#textSwatches').addEventListener('click', e => {
   const b = e.target.closest('.sw');
@@ -537,21 +615,44 @@ scene.addEventListener('click', e => {
 });
 
 /* ---------- add frame ---------- */
-$('#addFrameBtn').addEventListener('click', () => {
+function addFrame(key) {
+  const k = DEVICES[key] ? key : 'phone';
+  const d = DEVICES[k];
+  lastDevice = k;
   frameSeq++;
   const n = $$('.frame').length + 1;
+  const name = d.name + '画板' + (n > 1 ? ' ' + n : '');
   const wrap = document.createElement('div');
   wrap.className = 'frame-wrap';
-  wrap.innerHTML = `<div class="frame-label"><span>画板 ${n}</span><em>390 × 780</em></div>
-    <div class="frame" id="f${frameSeq}" data-sel data-id="f${frameSeq}" data-name="画板 ${n}" style="width:390px;height:780px"></div>`;
+  wrap.innerHTML = `<div class="frame-label"><span>${name}</span><em>${d.w} × ${d.h}</em></div>
+    <div class="frame" id="f${frameSeq}" data-sel data-id="f${frameSeq}" data-name="${name}" style="width:${d.w}px;height:${d.h}px"></div>`;
   framesEl.appendChild(wrap);
   updateFrameLabels();
   pushHistory();
   renderLayers();
-  updateSceneSize();
   fit();
   select(wrap.querySelector('.frame'));
-  toast('已新建画板');
+  syncArtboard();
+  toast('已新建' + d.name + '画板');
+}
+
+function openDevicePop() {
+  const r = $('#addFrameBtn').getBoundingClientRect();
+  devicePop.classList.remove('hide');
+  const pr = devicePop.getBoundingClientRect();
+  devicePop.style.left = Math.min(r.left - 8, window.innerWidth - pr.width - 8) + 'px';
+  devicePop.style.top = Math.min(r.bottom + 6, window.innerHeight - pr.height - 8) + 'px';
+}
+
+$('#addFrameBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  if (devicePop.classList.contains('hide')) openDevicePop(); else hideDevicePop();
+});
+devicePop.addEventListener('click', e => {
+  const item = e.target.closest('[data-device]');
+  if (!item) return;
+  hideDevicePop();
+  addFrame(item.dataset.device);
 });
 
 /* ---------- insert ---------- */
@@ -824,8 +925,8 @@ $('#prefabGrid').addEventListener('click', e => {
 });
 
 /* context menu */
-const ctxMenu = $('#ctxMenu');
 function hideCtx() { ctxMenu.classList.add('hide'); }
+function hideDevicePop() { devicePop.classList.add('hide'); }
 function showCtx(x, y, el) {
   select(el);
   const pasteItem = ctxMenu.querySelector('[data-act="paste"]');
@@ -862,8 +963,9 @@ ctxMenu.addEventListener('click', e => {
 });
 document.addEventListener('pointerdown', e => {
   if (!ctxMenu.classList.contains('hide') && !ctxMenu.contains(e.target)) hideCtx();
+  if (!devicePop.classList.contains('hide') && !devicePop.contains(e.target) && !e.target.closest('#addFrameBtn')) hideDevicePop();
 }, true);
-window.addEventListener('blur', hideCtx);
+window.addEventListener('blur', () => { hideCtx(); hideDevicePop(); });
 
 /* ---------- tabs & tools ---------- */
 function setTab(name) {
@@ -880,7 +982,7 @@ $$('.tool[data-tool]').forEach(btn => {
     setTool(btn.dataset.tool);
     const t = btn.dataset.tool;
     if (t === 'select') return;
-    if (t === 'frame') { $('#addFrameBtn').click(); setTool('select'); }
+    if (t === 'frame') { addFrame(lastDevice); setTool('select'); }
     if (t === 'shape') {
       insertEl({ w: 120, h: 80, name: '矩形', cls: 'el-rect', html: '' });
       setTool('select');
