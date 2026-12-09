@@ -27,8 +27,10 @@ let history = [];
 let hIndex = -1;
 let frameSeq = 1;
 let elSeq = 0;
+let nodeSeq = 0;
 let drag = null;
 let resizing = null;
+const collapsed = new Set();
 
 function toast(msg) {
   toastEl.textContent = msg;
@@ -51,6 +53,7 @@ function pushHistory() {
 function syncSeq() {
   frameSeq = Math.max(1, ...$$('.frame').map(f => parseInt(f.id.replace('f', ''), 10) || 0));
   elSeq = Math.max(0, ...$$('[id^="el-"]').map(e => parseInt(e.id.replace('el-', ''), 10) || 0));
+  nodeSeq = Math.max(0, ...$$('[id^="nd-"]').map(e => parseInt(e.id.replace('nd-', ''), 10) || 0));
 }
 function restore() {
   framesEl.innerHTML = history[hIndex];
@@ -66,32 +69,83 @@ function undo() { if (hIndex > 0) { hIndex--; restore(); toast('已撤销'); } }
 function redo() { if (hIndex < history.length - 1) { hIndex++; restore(); toast('已重做'); } }
 
 /* ---------- layers ---------- */
+const NAME_MAP = {
+  'kit-head': '标题区', 'kit-card': '卡片', 'kc-head': '卡片标题', 'kh-right': '操作区',
+  'kh-left': '标题信息', 'kh-meta': '说明', 'type-list': '文本列表', 'type-row': '文本行',
+  'color-grid': '色板', 'swatch': '色块', 'sw-fill': '填充', 'btn-row': '按钮组',
+  'ui-field': '输入框', 'ui-switch': '开关', 'ui-check': '复选框', 'control-row': '控件行',
+  'avatar-stack': '头像组', 'ui-avatars': '头像组', 'progress': '进度条',
+  'icon-kit': '图标网格', 'ic': '图标', 'ui-card': '卡片', 'uc-head': '卡片头部',
+  'uc-foot': '卡片底部', 'ui-nav': '导航栏', 'ui-search': '搜索框', 'ui-modal': '弹窗',
+  'um-foot': '操作区', 'chart': '图表', 'ui-img': '图片', 'ui-center': '居中容器'
+};
+const SKIP_TAGS = new Set(['svg', 'use', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'i', 'kbd', 's', 'br']);
+
+const isLayerNode = el => !SKIP_TAGS.has(el.tagName.toLowerCase()) && !el.classList.contains('dot');
+const layerChildren = el => [...el.children].filter(isLayerNode);
+
+function inferName(el) {
+  const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  if (el.children.length === 0 && text) return text.length > 16 ? text.slice(0, 16) + '…' : text;
+  for (const cls in NAME_MAP) if (el.classList.contains(cls)) return NAME_MAP[cls];
+  if (text && text.length <= 12) return text;
+  return '容器';
+}
+
+function prepareTree() {
+  $$('.frame', framesEl).forEach(frame => {
+    const walk = el => {
+      [...el.children].forEach(c => {
+        if (!isLayerNode(c)) return;
+        if (!c.id) c.id = 'nd-' + (++nodeSeq);
+        if (!c.dataset.name) c.dataset.name = inferName(c);
+        if (!c.hasAttribute('data-sel')) c.setAttribute('data-sel', '');
+        walk(c);
+      });
+    };
+    walk(frame);
+  });
+}
+
 const iconFor = el => {
   if (el.classList.contains('frame')) return 'frame';
   if (el.classList.contains('kit-head')) return 'type';
   if (el.classList.contains('kit-card')) return 'layers';
-  if (el.classList.contains('el-text')) return 'type';
-  if (el.classList.contains('el-icon')) return 'star';
-  if (el.classList.contains('el-img')) return 'image';
+  if (el.matches('.kh-right,.btn-row,.control-row')) return 'layers';
+  if (el.matches('.kc-head,.kh-left,.kh-meta,.type-list,.type-row,.el-text')) return 'type';
+  if (el.classList.contains('ui-btn') || el.classList.contains('el-rect')) return 'square';
+  if (el.classList.contains('ui-field')) return 'edit';
+  if (el.classList.contains('ui-switch') || el.classList.contains('progress')) return 'sliders';
+  if (el.classList.contains('swatch') || el.classList.contains('sw-fill') || el.classList.contains('color-grid')) return 'circle';
+  if (el.classList.contains('avatar-stack') || el.classList.contains('ui-avatars')) return 'user';
+  if (el.classList.contains('ic') || el.classList.contains('icon-kit') || el.classList.contains('el-icon')) return 'star';
+  if (el.classList.contains('el-img') || el.classList.contains('ui-img')) return 'image';
+  if (el.classList.contains('ui-tag')) return 'tag';
+  if (el.matches('h1,h2,h3,p,span,strong,em,button')) return 'type';
   return 'square';
 };
 
-function layerRow(el, depth) {
+function renderNode(el, depth) {
+  const kids = layerChildren(el);
+  const hasKids = kids.length > 0;
+  const closed = collapsed.has(el.id);
   const hidden = el.style.visibility === 'hidden';
-  return `<div class="layer-row ${el === selected ? 'is-on' : ''} ${el.classList.contains('frame') ? 'is-frame' : ''}"
+  let out = `<div class="layer-row ${el === selected ? 'is-on' : ''} ${el.classList.contains('frame') ? 'is-frame' : ''}"
     data-target="${el.id}" style="--d:${depth}">
-    <span class="lr-chev">${el.classList.contains('frame') ? '<svg><use href="#i-chevron-down"/></svg>' : ''}</span>
+    <button class="lr-chev ${hasKids ? '' : 'empty'}" data-toggle="${el.id}" title="展开 / 折叠">
+      <svg class="${closed ? 'closed' : ''}"><use href="#i-chevron-down"/></svg>
+    </button>
     <svg class="lr-icon"><use href="#i-${iconFor(el)}"/></svg>
     <span class="lr-name">${escapeHtml(el.dataset.name || '图层')}</span>
     <button class="lr-eye ${hidden ? 'off' : ''}" data-eye="${el.id}" title="显示 / 隐藏"><svg><use href="#i-eye"/></svg></button>
   </div>`;
+  if (hasKids && !closed) out += kids.map(k => renderNode(k, depth + 1)).join('');
+  return out;
 }
 
 function renderLayers() {
-  layerList.innerHTML = $$('.frame', framesEl).map(frame => {
-    const kids = [...frame.children].filter(c => c.hasAttribute('data-sel'));
-    return layerRow(frame, 0) + kids.map(k => layerRow(k, 1)).join('');
-  }).join('');
+  prepareTree();
+  layerList.innerHTML = $$('.frame', framesEl).map(frame => renderNode(frame, 0)).join('');
 }
 
 function updateLayerHighlight() {
@@ -216,6 +270,17 @@ overlay.addEventListener('pointerdown', e => {
 
 /* ---------- layer clicks ---------- */
 layerList.addEventListener('click', e => {
+  const chev = e.target.closest('.lr-chev');
+  if (chev && !chev.classList.contains('empty')) {
+    e.stopPropagation();
+    const id = chev.dataset.toggle;
+    if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+    const top = layerList.scrollTop;
+    renderLayers();
+    updateLayerHighlight();
+    layerList.scrollTop = top;
+    return;
+  }
   const eye = e.target.closest('.lr-eye');
   if (eye) {
     e.stopPropagation();
@@ -502,6 +567,7 @@ function insertEl({ w, h, name, cls = '', html, x, y }) {
   el.style.cssText = `left:${left}px;top:${top}px;width:${w}px;height:${h}px`;
   el.innerHTML = html;
   fr.appendChild(el);
+  prepareTree();
   pushHistory();
   renderLayers();
   select(el);
@@ -518,8 +584,8 @@ const COMPONENTS = [
   { name: '导航栏', w: 320, h: 50, preview: '<span class="cp-nav"><i></i><i></i></span>', html: '<div class="ui-nav"><svg><use href="#i-arrow-left"/></svg><strong>页面标题</strong><svg><use href="#i-more-h"/></svg></div>' },
   { name: '搜索', w: 240, h: 36, preview: '<span class="cp-search"></span>', html: '<div class="ui-search"><svg><use href="#i-search"/></svg><span>搜索</span></div>' },
   { name: '头像组', w: 120, h: 36, preview: '<span class="cp-avatars"><i></i><i></i><i></i></span>', html: '<div class="ui-avatars"><span>安</span><span>林</span><span>M</span></div>' },
-  { name: '开关', w: 56, h: 30, preview: '<span class="cp-switch"></span>', html: '<div style="height:100%;display:flex;align-items:center;justify-content:center"><span class="ui-switch on"><i></i></span></div>' },
-  { name: '进度', w: 220, h: 24, preview: '<span class="cp-progress"></span>', html: '<div style="height:100%;display:flex;align-items:center"><div class="progress" style="margin:0"><i style="width:62%"></i></div></div>' },
+  { name: '开关', w: 56, h: 30, preview: '<span class="cp-switch"></span>', html: '<div class="ui-center" style="height:100%;display:flex;align-items:center;justify-content:center"><span class="ui-switch on"><i></i></span></div>' },
+  { name: '进度', w: 220, h: 24, preview: '<span class="cp-progress"></span>', html: '<div class="ui-center" style="height:100%;display:flex;align-items:center"><div class="progress" style="margin:0"><i style="width:62%"></i></div></div>' },
   { name: '图表', w: 260, h: 140, preview: '<span class="cp-chart"><i style="height:12px"></i><i style="height:22px"></i><i style="height:16px"></i><i style="height:28px"></i><i style="height:20px"></i></span>', html: '<div class="ui-card"><div class="uc-head"><span>数据概览</span><svg><use href="#i-more-h"/></svg></div><div class="chart" style="margin-top:8px"><i style="height:34%"></i><i class="on" style="height:58%"></i><i style="height:44%"></i><i class="on" style="height:76%"></i><i style="height:52%"></i><i style="height:64%"></i><i class="on" style="height:88%"></i></div></div>' },
   { name: '弹窗', w: 300, h: 172, preview: '<span class="cp-modal"></span>', html: '<div class="ui-modal"><strong>对话框标题</strong><p>用于确认关键操作，说明文字保持简短。</p><div class="um-foot"><button class="ui-btn">取消</button><button class="ui-btn primary">确认</button></div></div>' },
   { name: '图片', w: 220, h: 140, preview: '<span class="cp-img"></span>', html: '<div class="el-img" style="width:100%;height:100%"><svg><use href="#i-image"/></svg></div>' }
