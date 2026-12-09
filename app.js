@@ -18,6 +18,7 @@ const sizeTag = $('#sizeTag');
 const toastEl = $('#toast');
 const ctxMenu = $('#ctxMenu');
 const devicePop = $('#devicePop');
+const shortcutMask = $('#shortcutMask');
 const docRoot = document.body;
 
 let scale = 1;
@@ -526,19 +527,66 @@ document.addEventListener('keydown', e => {
   const editing = t.isContentEditable || t.getAttribute?.('contenteditable') === 'true' || /INPUT|SELECT|TEXTAREA/.test(t.tagName);
   if (e.code === 'Space' && !editing && !/BUTTON|A/.test(t.tagName)) { spaceDown = true; e.preventDefault(); }
   if (editing) return;
+  if (!shortcutMask.classList.contains('hide')) {
+    if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeShortcuts(); }
+    return;
+  }
   const k = e.key.toLowerCase();
   const mod = e.metaKey || e.ctrlKey;
   if ((e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); deleteSelected(); }
-  if (e.key === 'Escape') { hideCtx(); hideDevicePop(); select($$('.frame')[0]); }
+  if (e.key === 'Escape') { hideCtx(); hideDevicePop(); closeShortcuts(); select($$('.frame')[0]); }
+  if (e.key === 'F2') { e.preventDefault(); renameSelected(); }
+  if (e.key === '?') { e.preventDefault(); openShortcuts(); }
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'c') { e.preventDefault(); copySelected(); return; }
   if (mod && k === 'v') { e.preventDefault(); pasteClipboard(); return; }
+  if (mod && k === 'x') {
+    e.preventDefault();
+    if (selected && !selected.classList.contains('frame')) { copySelected(); deleteSelected(); toast('已剪切'); }
+    return;
+  }
   if (mod && k === 'd') { e.preventDefault(); duplicateSelected(); return; }
+  if (mod && k === 's') { e.preventDefault(); persistScene(); toast('已保存'); return; }
+  if (mod && k === 'e') { e.preventDefault(); $('#exportBtn').click(); return; }
+  if (mod && k === '0') { e.preventDefault(); fit(); return; }
+  if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoomCenter(1.15); return; }
+  if (mod && e.key === '-') { e.preventDefault(); zoomCenter(1 / 1.15); return; }
+  if (!mod && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selected && !selected.classList.contains('frame')) {
+    e.preventDefault();
+    const step = e.shiftKey ? 10 : 1;
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+    const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    nudgeSelected(dx, dy);
+    return;
+  }
   if (!mod) {
     const map = { v: 'select', f: 'frame', r: 'shape', t: 'text', i: 'icon' };
     if (map[k]) $(`.tool[data-tool="${map[k]}"]`)?.click();
   }
 });
+function nudgeSelected(dx, dy) {
+  if (!selected || selected.classList.contains('frame')) return;
+  const cs = getComputedStyle(selected);
+  if (cs.position === 'static') {
+    if (cs.display === 'inline') selected.style.display = 'inline-block';
+    const tx = (parseFloat(selected.dataset.tx) || 0) + dx;
+    const ty = (parseFloat(selected.dataset.ty) || 0) + dy;
+    selected.dataset.tx = tx;
+    selected.dataset.ty = ty;
+    selected.style.transform = `translate(${tx}px,${ty}px)`;
+  } else {
+    selected.style.left = ((parseFloat(cs.left) || selected.offsetLeft) + dx) + 'px';
+    selected.style.top = ((parseFloat(cs.top) || selected.offsetTop) + dy) + 'px';
+  }
+  updateOverlay();
+  updateInspector();
+  pushHistory();
+}
+function openShortcuts() { shortcutMask.classList.remove('hide'); }
+function closeShortcuts() { shortcutMask.classList.add('hide'); }
+$('#shortcutBtn').addEventListener('click', openShortcuts);
+$('#closeShortcuts').addEventListener('click', closeShortcuts);
+shortcutMask.addEventListener('click', e => { if (e.target === shortcutMask) closeShortcuts(); });
 document.addEventListener('keyup', e => { if (e.code === 'Space') spaceDown = false; });
 window.addEventListener('blur', () => { spaceDown = false; hideCtx(); hideDevicePop(); });
 
@@ -720,7 +768,7 @@ function updateInspector() {
   const isFrame = el.classList.contains('frame');
   const name = el.dataset.name || '图层';
   const fr = frameOf(el);
-  selName.textContent = name;
+  selName.value = name;
   selPath.textContent = isFrame ? `页面 1 / ${name}` : `页面 1 / ${fr.dataset.name} / ${name}`;
   $('#deviceSection').classList.toggle('hide', !isFrame);
   $('#bgSection').classList.toggle('hide', !isFrame);
@@ -860,7 +908,28 @@ $$('.align-row button').forEach(b => b.addEventListener('click', () => {
 $('#delBtn').addEventListener('click', deleteSelected);
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
-selName.addEventListener('dblclick', renameSelected);
+
+function commitRename() {
+  if (!selected) return;
+  const v = selName.value.trim();
+  if (!v) { selName.value = selected.dataset.name || ''; return; }
+  if (v === selected.dataset.name) return;
+  selected.dataset.name = v;
+  if (selected.classList.contains('frame')) updateFrameLabels();
+  renderLayers();
+  updateInspector();
+  pushHistory();
+}
+selName.addEventListener('focus', () => selName.select());
+selName.addEventListener('change', commitRename);
+selName.addEventListener('blur', commitRename);
+selName.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); selName.blur(); }
+  if (e.key === 'Escape') {
+    selName.value = selected ? selected.dataset.name || '' : '';
+    selName.blur();
+  }
+});
 
 /* artboard background + device */
 bgSwatches.addEventListener('click', e => {
@@ -1041,16 +1110,8 @@ function deleteSelected() {
 
 function renameSelected() {
   if (!selected) return;
-  const old = selected.dataset.name || '图层';
-  const nv = window.prompt('名称', old);
-  if (nv === null) return;
-  const v = nv.trim();
-  if (!v) return;
-  selected.dataset.name = v;
-  if (selected.classList.contains('frame')) updateFrameLabels();
-  renderLayers();
-  updateInspector();
-  pushHistory();
+  docRoot.classList.remove('hide-right');
+  setTimeout(() => { selName.focus(); selName.select(); }, 30);
 }
 
 function duplicateSelected() {

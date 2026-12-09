@@ -7,7 +7,7 @@
 <meta http-equiv="Expires" content="0">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>UI 设计工作台</title>
-<link rel="stylesheet" href="styles.css?v=20261209c">
+<link rel="stylesheet" href="styles.css?v=20261209d">
 </head>
 <body>
 <svg class="sprite" id="sprite" aria-hidden="true"></svg>
@@ -43,6 +43,7 @@
         <button id="pasteBtn" title="粘贴 (⌘V)"><svg><use href="#i-clipboard"/></svg></button>
         <button id="dupeBtn" title="创建副本 (⌘D)"><svg><use href="#i-layers"/></svg></button>
       </div>
+      <button class="btn ghost shortcut-btn" id="shortcutBtn" title="快捷键 (?)"><span>?</span></button>
       <div class="zoom">
         <button id="zoomOut"><svg><use href="#i-minus"/></svg></button>
         <span id="zoomVal">100%</span>
@@ -200,31 +201,12 @@
       <div class="inspector-head">
         <div>
           <span class="eyebrow">选中</span>
-          <div class="ins-title" id="selName" title="双击重命名">设计系统</div>
+          <input class="ins-title" id="selName" value="设计系统" spellcheck="false" title="点击修改名称">
         </div>
         <div class="head-actions">
           <button class="mini-btn" id="prefabBtn" title="存为预制件"><svg><use href="#i-bookmark"/></svg></button>
           <button class="mini-btn danger" id="delBtn" title="删除"><svg><use href="#i-trash"/></svg></button>
         </div>
-      </div>
-
-      <div class="ins-section" id="deviceSection">
-        <div class="ins-label">设备</div>
-        <div class="device-row">
-          <button class="device-btn" data-device="phone" title="390 × 844"><svg><use href="#i-phone"/></svg>手机</button>
-          <button class="device-btn" data-device="tablet" title="768 × 1024"><svg><use href="#i-tablet"/></svg>平板</button>
-          <button class="device-btn" data-device="desktop" title="1440 × 900"><svg><use href="#i-monitor"/></svg>电脑</button>
-        </div>
-      </div>
-
-      <div class="ins-section" id="bgSection">
-        <div class="ins-label">画板背景</div>
-        <div class="fill-row">
-          <span class="color-chip" id="bgChip"></span>
-          <input id="bgHex" value="#FFFFFF" spellcheck="false">
-          <input type="color" id="bgPicker" class="color-native" value="#FFFFFF" title="自选颜色">
-        </div>
-        <div class="swatches bg-swatches" id="bgSwatches"></div>
       </div>
 
       <div class="ins-section">
@@ -250,6 +232,25 @@
       <div class="ins-section">
         <div class="ins-label">圆角 <em id="radiusVal">0</em></div>
         <input class="range" id="radiusRange" type="range" min="0" max="32" step="1" value="0">
+      </div>
+
+      <div class="ins-section" id="deviceSection">
+        <div class="ins-label">设备</div>
+        <div class="device-row">
+          <button class="device-btn" data-device="phone" title="390 × 844"><svg><use href="#i-phone"/></svg>手机</button>
+          <button class="device-btn" data-device="tablet" title="768 × 1024"><svg><use href="#i-tablet"/></svg>平板</button>
+          <button class="device-btn" data-device="desktop" title="1440 × 900"><svg><use href="#i-monitor"/></svg>电脑</button>
+        </div>
+      </div>
+
+      <div class="ins-section" id="bgSection">
+        <div class="ins-label">画板背景</div>
+        <div class="fill-row">
+          <span class="color-chip" id="bgChip"></span>
+          <input id="bgHex" value="#FFFFFF" spellcheck="false">
+          <input type="color" id="bgPicker" class="color-native" value="#FFFFFF" title="自选颜色（自动固定）">
+        </div>
+        <div class="swatches bg-swatches" id="bgSwatches"></div>
       </div>
 
       <div class="ins-section" id="fillSection">
@@ -304,6 +305,38 @@
 
   <div class="toast" id="toast"></div>
 
+  <div class="shortcut-mask hide" id="shortcutMask">
+    <div class="shortcut-panel">
+      <div class="shortcut-head"><strong>快捷键</strong><button id="closeShortcuts" title="关闭"><svg><use href="#i-x"/></svg></button></div>
+      <div class="shortcut-grid">
+        <div><kbd>V</kbd><span>选择工具</span></div>
+        <div><kbd>F</kbd><span>新建画板</span></div>
+        <div><kbd>R</kbd><span>矩形</span></div>
+        <div><kbd>T</kbd><span>文本</span></div>
+        <div><kbd>I</kbd><span>图标</span></div>
+        <div><kbd>Space</kbd><span>拖动画布</span></div>
+        <div><kbd>滚轮</kbd><span>定点缩放</span></div>
+        <div><kbd>⌘ C</kbd><span>复制</span></div>
+        <div><kbd>⌘ V</kbd><span>粘贴</span></div>
+        <div><kbd>⌘ X</kbd><span>剪切</span></div>
+        <div><kbd>⌘ D</kbd><span>创建副本</span></div>
+        <div><kbd>⌘ Z</kbd><span>撤销</span></div>
+        <div><kbd>⇧ ⌘ Z</kbd><span>重做</span></div>
+        <div><kbd>⌘ 0</kbd><span>适应画布</span></div>
+        <div><kbd>⌘ +</kbd><span>放大</span></div>
+        <div><kbd>⌘ −</kbd><span>缩小</span></div>
+        <div><kbd>← ↑ ↓ →</kbd><span>微调位置</span></div>
+        <div><kbd>⇧ + 方向</kbd><span>移动 10px</span></div>
+        <div><kbd>F2</kbd><span>重命名</span></div>
+        <div><kbd>⌫</kbd><span>删除</span></div>
+        <div><kbd>⌘ S</kbd><span>保存</span></div>
+        <div><kbd>⌘ E</kbd><span>导出</span></div>
+        <div><kbd>?</kbd><span>快捷键</span></div>
+        <div><kbd>Esc</kbd><span>退出 / 取消</span></div>
+      </div>
+    </div>
+  </div>
+
   <div class="ctx-menu hide" id="ctxMenu">
     <button class="ctx-item" data-act="copy"><svg><use href="#i-copy"/></svg>复制<kbd>⌘C</kbd></button>
     <button class="ctx-item" data-act="paste"><svg><use href="#i-clipboard"/></svg>粘贴<kbd>⌘V</kbd></button>
@@ -321,7 +354,7 @@
   </div>
 </div>
 
-<script src="icons.js?v=20261209c"></script>
-<script src="app.js?v=20261209c"></script>
+<script src="icons.js?v=20261209d"></script>
+<script src="app.js?v=20261209d"></script>
 </body>
 </html>
