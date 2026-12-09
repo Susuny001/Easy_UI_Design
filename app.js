@@ -666,6 +666,11 @@ const textSwatches = $('#textSwatches');
 const fFont = $('#fFont');
 const fWeight = $('#fWeight');
 const radiusRange = $('#radiusRange');
+const borderWidth = $('#borderWidth');
+const borderStyle = $('#borderStyle');
+const borderHex = $('#borderHex');
+const borderChip = $('#borderChip');
+const borderPicker = $('#borderPicker');
 
 function persistColors() {
   try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customColors)); } catch (e) {}
@@ -702,6 +707,7 @@ function syncArtboard() {
   const bg = toHex(getComputedStyle(fr).backgroundColor) || '#FFFFFF';
   bgHex.value = bg;
   bgChip.style.background = bg === '—' ? 'transparent' : bg;
+  bgPicker.value = bg === '—' ? '#FFFFFF' : bg;
   $$('.sw', bgSwatches).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === bg.toUpperCase()));
   const w = fr.offsetWidth, h = fr.offsetHeight;
   $$('.device-btn').forEach(b => { const d = DEVICES[b.dataset.device]; b.classList.toggle('is-on', d.w === w && d.h === h); });
@@ -716,7 +722,10 @@ function updateInspector() {
   const fr = frameOf(el);
   selName.textContent = name;
   selPath.textContent = isFrame ? `页面 1 / ${name}` : `页面 1 / ${fr.dataset.name} / ${name}`;
+  $('#deviceSection').classList.toggle('hide', !isFrame);
+  $('#bgSection').classList.toggle('hide', !isFrame);
   $('#fillSection').classList.toggle('hide', isFrame);
+  $('#textSection').classList.toggle('hide', isFrame);
 
   $('#fWidth').value = Math.round(el.offsetWidth);
   $('#fHeight').value = Math.round(el.offsetHeight);
@@ -732,11 +741,25 @@ function updateInspector() {
   const bg = toHex(cs.backgroundColor);
   fillHex.value = bg || '—';
   fillChip.style.background = bg || 'transparent';
+  fillPicker.value = bg && bg !== '—' ? bg : '#FFFFFF';
   $$('.sw', fillSwatches).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === (bg || '').toUpperCase()));
+
+  const bw = Math.round(parseFloat(cs.borderTopWidth) || 0);
+  const bs = cs.borderTopStyle === 'none' ? 'solid' : cs.borderTopStyle;
+  const bc = toHex(cs.borderTopColor) || '#E6E6E0';
+  borderWidth.value = bw;
+  borderStyle.value = ['solid', 'dashed', 'dotted'].includes(bs) ? bs : 'solid';
+  borderHex.value = bc;
+  borderChip.style.background = bc;
+  borderPicker.value = bc === '—' ? '#E6E6E0' : bc;
+  $('#borderVal').textContent = bw;
 
   fFont.value = Math.round(parseFloat(cs.fontSize) || 12);
   fWeight.value = String(Math.round(parseFloat(cs.fontWeight) / 100) * 100);
   const fg = toHex(cs.color);
+  textHex.value = fg || '—';
+  textChip.style.background = fg || 'transparent';
+  textPicker.value = fg && fg !== '—' ? fg : '#17171A';
   $$('.sw', textSwatches).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === (fg || '').toUpperCase()));
 
   const op = Math.round((parseFloat(cs.opacity) || 1) * 100);

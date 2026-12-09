@@ -259,6 +259,21 @@
         <div class="swatches" id="fillSwatches"></div>
       </div>
 
+      <div class="ins-section" id="borderSection">
+        <div class="ins-label">边框 <em id="borderVal">0</em></div>
+        <div class="field-row">
+          <label class="field"><span>宽度</span><input id="borderWidth" type="number" min="0" max="12" step="1" value="0"></label>
+          <label class="field select"><span>样式</span>
+            <select id="borderStyle"><option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select>
+          </label>
+        </div>
+        <div class="fill-row" style="margin-top:6px">
+          <span class="color-chip" id="borderChip"></span>
+          <input id="borderHex" value="#E6E6E0" spellcheck="false">
+          <input type="color" id="borderPicker" class="color-native" value="#E6E6E0" title="自选边框颜色">
+        </div>
+      </div>
+
       <div class="ins-section" id="textSection">
         <div class="ins-label">文字</div>
         <div class="field-row">
