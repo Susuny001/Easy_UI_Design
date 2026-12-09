@@ -40,8 +40,14 @@ const DEVICES = {
 const SCENE_KEY = 'ui-design-scene-v2';
 const PREFAB_KEY = 'ui-design-prefabs-v2';
 const FILLS = ['#FFFFFF', '#F7F7F4', '#1B1B1E', '#1F6FEB', '#3AA274', '#D29A3A', '#D2697A'];
-const TEXTS = ['#17171A', '#3D3D39', '#8A8A83', '#1F6FEB', '#3AA274', '#D29A3A', '#D2697A'];
+const TEXTS = ['#FFFFFF', '#17171A', '#3D3D39', '#8A8A83', '#1F6FEB', '#3AA274', '#D29A3A', '#D2697A'];
 const BG_COLORS = ['#FFFFFF', '#F7F7F4', '#F2F2EF', '#1B1B1E', '#EEF3FD', '#E8F3EE', '#FBF0E4', '#F7E9EC'];
+const CUSTOM_KEY = 'ui-design-colors-v1';
+let customColors = [];
+try {
+  customColors = (JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]') || [])
+    .filter(c => /^#[0-9a-f]{6}$/i.test(c)).map(c => c.toUpperCase());
+} catch (e) { customColors = []; }
 let prefabs = [];
 try { prefabs = JSON.parse(localStorage.getItem(PREFAB_KEY) || '[]').filter(p => p && p.html); } catch (e) { prefabs = []; }
 
@@ -649,6 +655,11 @@ const fillHex = $('#fillHex');
 const fillChip = $('#fillChip');
 const bgHex = $('#bgHex');
 const bgChip = $('#bgChip');
+const bgPicker = $('#bgPicker');
+const fillPicker = $('#fillPicker');
+const textPicker = $('#textPicker');
+const textHex = $('#textHex');
+const textChip = $('#textChip');
 const bgSwatches = $('#bgSwatches');
 const fillSwatches = $('#fillSwatches');
 const textSwatches = $('#textSwatches');
@@ -656,9 +667,27 @@ const fFont = $('#fFont');
 const fWeight = $('#fWeight');
 const radiusRange = $('#radiusRange');
 
-fillSwatches.innerHTML = FILLS.map(c => `<button class="sw" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('');
-textSwatches.innerHTML = TEXTS.map(c => `<button class="sw" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('');
-bgSwatches.innerHTML = BG_COLORS.map(c => `<button class="sw" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('');
+function persistColors() {
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customColors)); } catch (e) {}
+}
+function renderSwatches() {
+  const build = (base) => [...new Set([...base, ...customColors])].map(c =>
+    `<button class="sw ${customColors.includes(c) && !base.includes(c) ? 'custom' : ''}" data-color="${c}" style="background:${c}" title="${c} · 右键取消固定"></button>`
+  ).join('');
+  fillSwatches.innerHTML = build(FILLS);
+  textSwatches.innerHTML = build(TEXTS);
+  bgSwatches.innerHTML = build(BG_COLORS);
+}
+function pinColor(hex) {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+  const v = hex.toUpperCase();
+  if (customColors.includes(v)) return;
+  customColors.unshift(v);
+  persistColors();
+  renderSwatches();
+  updateInspector();
+}
+renderSwatches();
 
 function toHex(rgb) {
   const m = rgb.match(/[\d.]+/g);
