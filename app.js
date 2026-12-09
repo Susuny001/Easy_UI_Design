@@ -676,7 +676,7 @@ function persistColors() {
   try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customColors)); } catch (e) {}
 }
 function renderSwatches() {
-  const build = (base) => [...new Set([...base, ...customColors])].map(c =>
+  const build = (base) => [...new Set([...customColors, ...base])].map(c =>
     `<button class="sw ${customColors.includes(c) && !base.includes(c) ? 'custom' : ''}" data-color="${c}" style="background:${c}" title="${c} · 右键取消固定"></button>`
   ).join('');
   fillSwatches.innerHTML = build(FILLS);
@@ -746,7 +746,7 @@ function updateInspector() {
 
   const bw = Math.round(parseFloat(cs.borderTopWidth) || 0);
   const bs = cs.borderTopStyle === 'none' ? 'solid' : cs.borderTopStyle;
-  const bc = toHex(cs.borderTopColor) || '#E6E6E0';
+  const bc = bw > 0 ? (toHex(cs.borderTopColor) || '#E6E6E0') : '#E6E6E0';
   borderWidth.value = bw;
   borderStyle.value = ['solid', 'dashed', 'dotted'].includes(bs) ? bs : 'solid';
   borderHex.value = bc;
@@ -826,7 +826,9 @@ fillHex.addEventListener('change', e => {
   if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('颜色格式无效'); return; }
   selected.style.backgroundColor = v;
   fillChip.style.background = v;
+  fillPicker.value = v;
   $$('.sw', fillSwatches).forEach(b => b.classList.toggle('is-on', b.dataset.color.toUpperCase() === v.toUpperCase()));
+  pinColor(v);
   pushHistory(); syncArtboard();
 });
 fillSwatches.addEventListener('click', e => {
@@ -875,6 +877,9 @@ bgHex.addEventListener('change', e => {
   if (!v.startsWith('#')) v = '#' + v;
   if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('颜色格式无效'); return; }
   fr.style.backgroundColor = v;
+  bgChip.style.background = v;
+  bgPicker.value = v;
+  pinColor(v);
   pushHistory(); syncArtboard();
 });
 function applyDevice(key) {
@@ -891,6 +896,96 @@ function applyDevice(key) {
   toast('已切换为' + d.name + '画板');
 }
 $$('.device-btn').forEach(b => b.addEventListener('click', () => applyDevice(b.dataset.device)));
+
+/* native color pickers + borders */
+fillPicker.addEventListener('input', e => {
+  if (!selected) return;
+  selected.style.backgroundColor = e.target.value;
+  fillHex.value = e.target.value.toUpperCase();
+  fillChip.style.background = e.target.value;
+});
+fillPicker.addEventListener('change', e => {
+  if (!selected) return;
+  selected.style.backgroundColor = e.target.value;
+  fillHex.value = e.target.value.toUpperCase();
+  fillChip.style.background = e.target.value;
+  pinColor(e.target.value);
+  pushHistory();
+  syncArtboard();
+});
+bgPicker.addEventListener('input', e => {
+  const fr = artboardOf(selected);
+  if (!fr) return;
+  fr.style.backgroundColor = e.target.value;
+  bgHex.value = e.target.value.toUpperCase();
+  bgChip.style.background = e.target.value;
+});
+bgPicker.addEventListener('change', e => {
+  const fr = artboardOf(selected);
+  if (fr) fr.style.backgroundColor = e.target.value;
+  bgHex.value = e.target.value.toUpperCase();
+  bgChip.style.background = e.target.value;
+  pinColor(e.target.value);
+  pushHistory();
+  syncArtboard();
+});
+textPicker.addEventListener('input', e => {
+  if (!selected) return;
+  selected.style.color = e.target.value;
+  textHex.value = e.target.value.toUpperCase();
+  textChip.style.background = e.target.value;
+});
+textPicker.addEventListener('change', e => {
+  if (!selected) return;
+  selected.style.color = e.target.value;
+  textHex.value = e.target.value.toUpperCase();
+  textChip.style.background = e.target.value;
+  pinColor(e.target.value);
+  pushHistory();
+});
+textHex.addEventListener('change', e => {
+  if (!selected) return;
+  let v = e.target.value.trim();
+  if (!v.startsWith('#')) v = '#' + v;
+  if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('颜色格式无效'); return; }
+  selected.style.color = v;
+  textChip.style.background = v;
+  textPicker.value = v;
+  pinColor(v);
+  pushHistory();
+});
+function applyBorder() {
+  if (!selected) return;
+  let c = borderHex.value.trim().toUpperCase();
+  if (!c.startsWith('#')) c = '#' + c;
+  if (!/^#[0-9A-F]{6}$/.test(c)) c = '#E6E6E0';
+  borderHex.value = c;
+  borderChip.style.background = c;
+  borderPicker.value = c;
+  const w = Math.max(0, Math.min(12, +borderWidth.value || 0));
+  borderWidth.value = w;
+  $('#borderVal').textContent = w;
+  selected.style.border = `${w}px ${borderStyle.value} ${c}`;
+  updateOverlay();
+}
+borderWidth.addEventListener('input', applyBorder);
+borderWidth.addEventListener('change', () => { applyBorder(); pushHistory(); });
+borderStyle.addEventListener('change', () => { applyBorder(); pushHistory(); });
+borderHex.addEventListener('change', () => { applyBorder(); pinColor(borderHex.value); pushHistory(); });
+borderPicker.addEventListener('input', e => { borderHex.value = e.target.value.toUpperCase(); applyBorder(); });
+borderPicker.addEventListener('change', e => { pinColor(e.target.value); pushHistory(); });
+
+/* pin / unpin swatches */
+[fillSwatches, textSwatches, bgSwatches].forEach(box => box.addEventListener('contextmenu', e => {
+  const sw = e.target.closest('.sw.custom');
+  if (!sw) return;
+  e.preventDefault();
+  customColors = customColors.filter(c => c !== sw.dataset.color);
+  persistColors();
+  renderSwatches();
+  updateInspector();
+  toast('已取消固定颜色');
+}));
 
 function updateFrameLabels() {
   $$('.frame-wrap').forEach(w => {

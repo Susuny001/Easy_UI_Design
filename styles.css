@@ -263,7 +263,12 @@ body.hide-right .panel.right{display:none}
 .range::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:3px;background:var(--dark);border:2px solid #fff;box-shadow:0 0 0 1px #cfcfc8;cursor:pointer}
 .fill-row{display:flex;align-items:center;gap:7px;margin-top:9px;height:28px;border:1px solid var(--line);border-radius:var(--r-sm);padding:0 7px;background:#fff}
 .color-chip{width:15px;height:15px;border-radius:3px;background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);flex:none}
+.color-native{width:20px;height:20px;flex:none;padding:0;border:0;background:none;cursor:pointer;border-radius:4px}
+.color-native::-webkit-color-swatch-wrapper{padding:0}
+.color-native::-webkit-color-swatch{border:1px solid var(--line);border-radius:3px}
+.sw.custom::after{content:"";position:absolute;right:2px;bottom:2px;width:4px;height:4px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px #fff}
 .fill-row input{width:100%;border:0;outline:0;background:none;font-size:10.5px;font-family:var(--mono);color:var(--ink-2);text-transform:uppercase}
+.fill-row input.color-native{width:20px;min-width:20px;height:20px;padding:0;border:0;background:none;flex:none;font-family:var(--font);text-transform:none}
 .swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:9px}
 .swatches.bg-swatches{grid-template-columns:repeat(8,1fr)}
 .sw{aspect-ratio:1;border-radius:4px;border:1px solid rgba(0,0,0,.08);cursor:pointer;position:relative}
