@@ -1077,6 +1077,11 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f2e
 
 /* init */
 const initialFramesHTML = framesEl.innerHTML;
+if (window.innerWidth <= 1280) docRoot.classList.add('hide-right');
+$('#panelToggle').addEventListener('click', () => {
+  docRoot.classList.toggle('hide-right');
+  setTimeout(fit, 30);
+});
 try {
   const saved = localStorage.getItem(SCENE_KEY);
   if (saved) { framesEl.innerHTML = saved; syncSeq(); if (!$$('.frame').length) framesEl.innerHTML = initialFramesHTML; }
