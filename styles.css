@@ -273,6 +273,12 @@ body.hide-right .panel.right{display:none}
 
 /* inserted elements */
 .el{position:absolute;z-index:3}
+.dragging{opacity:.82}
+.drop-target{outline:2px dashed var(--accent)!important;outline-offset:-2px}
+.comp-card{cursor:grab}
+.prefab-card{cursor:grab}
+.layer-row.dragging{opacity:.45}
+.layer-row.drop-over{background:#eef3fd;box-shadow:inset 0 0 0 1px var(--accent)}
 .el-icon{display:grid;place-items:center;color:#3b3b36;background:transparent}
 .el-icon svg{width:100%;height:100%;stroke-width:1.5}
 .el-text{font-size:15px;color:#202024;line-height:1.3;display:flex;align-items:center;outline:none;padding:2px 0;border-bottom:1px dashed transparent}

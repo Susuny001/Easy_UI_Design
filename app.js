@@ -26,7 +26,7 @@ let selected = null;
 let history = [];
 let hIndex = -1;
 let frameSeq = 1, elSeq = 0, nodeSeq = 0;
-let drag = null, resizing = null, panning = null;
+let drag = null, resizing = null, panning = null, dropEl = null;
 let spaceDown = false;
 let clipboard = null;
 let lastDevice = 'phone';
@@ -54,6 +54,95 @@ function toast(msg) {
 const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const frameOf = el => el && (el.classList.contains('frame') ? el : el.closest('.frame'));
 const artboardOf = el => (!el ? $$('.frame')[0] || null : el.classList.contains('frame') ? el : frameOf(el));
+const NON_CONTAINER = new Set(['SPAN', 'BUTTON', 'P', 'H1', 'H2', 'H3', 'STRONG', 'EM', 'LABEL', 'A', 'IMG', 'SVG', 'USE', 'PATH', 'I', 'KBD', 'INPUT', 'TEXTAREA', 'SELECT']);
+
+function isContainer(el) {
+  if (!el || el.nodeType !== 1) return false;
+  if (el.classList.contains('frame')) return true;
+  if (el.classList.contains('sel-overlay') || el.classList.contains('frame-label')) return false;
+  if (NON_CONTAINER.has(el.tagName)) return false;
+  return el.children.length > 0;
+}
+function nearestContainer(el) {
+  let n = el;
+  while (n && n !== framesEl) {
+    if (isContainer(n)) return n;
+    n = n.parentElement;
+  }
+  return null;
+}
+function ensurePositioned(el) {
+  if (!el) return;
+  if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+}
+function designSize(el) {
+  const r = el.getBoundingClientRect();
+  return { w: r.width / scale, h: r.height / scale };
+}
+const DROP_CLASSES = ['frame', 'kit-card', 'kit-head', 'ui-card', 'ui-nav', 'ui-modal', 'el'];
+function isDropContainer(el) {
+  return !!el && DROP_CLASSES.some(c => el.classList.contains(c));
+}
+function nearestDropContainer(el) {
+  let n = el;
+  while (n && n !== framesEl) {
+    if (isDropContainer(n)) return n;
+    n = n.parentElement;
+  }
+  return frameOf(el) || $$('.frame')[0] || null;
+}
+function insertionTarget() {
+  if (!selected) return $$('.frame')[0] || null;
+  return nearestDropContainer(selected);
+}
+function containerAtPoint(x, y, exclude) {
+  if (!document.elementsFromPoint) return null;
+  const old = exclude ? exclude.style.pointerEvents : '';
+  if (exclude) exclude.style.pointerEvents = 'none';
+  const nodes = document.elementsFromPoint(x, y);
+  if (exclude) exclude.style.pointerEvents = old;
+  for (const n of nodes) {
+    if (!(n instanceof HTMLElement)) continue;
+    if (n.closest('.sel-overlay')) continue;
+    if (!framesEl.contains(n)) continue;
+    if (exclude && (n === exclude || exclude.contains(n))) continue;
+    if (!frameOf(n)) continue;
+    if (isDropContainer(n)) return n;
+  }
+  return null;
+}
+function reparentElement(el, target) {
+  if (!el || !target || el === target || el.contains(target)) return false;
+  target = isDropContainer(target) ? target : nearestDropContainer(target);
+  if (!target || el === target || el.contains(target)) return false;
+  if (el.parentElement === target) return false;
+  const before = el.getBoundingClientRect();
+  const w = before.width / scale, h = before.height / scale;
+  ensurePositioned(target);
+  target.appendChild(el);
+  el.style.position = 'absolute';
+  el.style.left = '0px';
+  el.style.top = '0px';
+  el.style.width = w + 'px';
+  el.style.height = h + 'px';
+  el.style.margin = '0';
+  el.style.transform = 'none';
+  delete el.dataset.tx;
+  delete el.dataset.ty;
+  const after = el.getBoundingClientRect();
+  el.style.left = (before.left - after.left) / scale + 'px';
+  el.style.top = (before.top - after.top) / scale + 'px';
+  let p = target;
+  while (p && p !== framesEl) { if (p.id) collapsed.delete(p.id); p = p.parentElement; }
+  setDropTarget(null);
+  $$('.dragging').forEach(n => n.classList.remove('dragging'));
+  pushHistory();
+  renderLayers();
+  select(el);
+  updateOverlay();
+  toast('已移入「' + (target.dataset.name || '画板') + '」');
+  return true;
+}
 
 /* history + persistence */
 function persistScene() {
@@ -146,7 +235,7 @@ function renderNode(el, depth) {
   const hasKids = kids.length > 0;
   const closed = collapsed.has(el.id);
   const hidden = el.style.visibility === 'hidden';
-  let out = `<div class="layer-row ${el === selected ? 'is-on' : ''} ${el.classList.contains('frame') ? 'is-frame' : ''}" data-target="${el.id}" style="--d:${depth}">
+  let out = `<div class="layer-row ${el === selected ? 'is-on' : ''} ${el.classList.contains('frame') ? 'is-frame' : ''}" data-target="${el.id}" style="--d:${depth}" draggable="true">
     <button class="lr-chev ${hasKids ? '' : 'empty'}" data-toggle="${el.id}" title="展开 / 折叠"><svg class="${closed ? 'closed' : ''}"><use href="#i-chevron-down"/></svg></button>
     <svg class="lr-icon"><use href="#i-${iconFor(el)}"/></svg>
     <span class="lr-name" title="双击重命名">${escapeHtml(el.dataset.name || '图层')}</span>
@@ -225,10 +314,19 @@ framesEl.addEventListener('pointerdown', e => {
     left: parseFloat(cs.left) || el.offsetLeft,
     top: parseFloat(cs.top) || el.offsetTop,
     tx: parseFloat(el.dataset.tx) || 0,
-    ty: parseFloat(el.dataset.ty) || 0
+    ty: parseFloat(el.dataset.ty) || 0,
+    drop: null
   };
+  el.classList.add('dragging');
   el.setPointerCapture?.(e.pointerId);
 });
+
+function setDropTarget(el) {
+  if (dropEl === el) return;
+  if (dropEl) dropEl.classList.remove('drop-target');
+  dropEl = el;
+  if (el) el.classList.add('drop-target');
+}
 
 window.addEventListener('pointermove', e => {
   if (panning) {
@@ -262,14 +360,21 @@ window.addEventListener('pointermove', e => {
   const dy = (e.clientY - drag.startY) / scale;
   if (Math.abs(dx) > 1 || Math.abs(dy) > 1) drag.moved = true;
   if (drag.isStatic) {
-    const tx = drag.tx + dx, ty = drag.ty + dy;
+    let tx = drag.tx + dx, ty = drag.ty + dy;
+    if (!e.altKey) { tx = Math.round(tx / 4) * 4; ty = Math.round(ty / 4) * 4; }
     drag.el.dataset.tx = tx;
     drag.el.dataset.ty = ty;
     drag.el.style.transform = `translate(${tx}px,${ty}px)`;
   } else {
-    drag.el.style.left = drag.left + dx + 'px';
-    drag.el.style.top = drag.top + dy + 'px';
+    let left = drag.left + dx, top = drag.top + dy;
+    if (!e.altKey) { left = Math.round(left / 4) * 4; top = Math.round(top / 4) * 4; }
+    drag.el.style.left = left + 'px';
+    drag.el.style.top = top + 'px';
   }
+  const target = containerAtPoint(e.clientX, e.clientY, drag.el);
+  const valid = target && target !== drag.el.parentElement && !drag.el.contains(target) ? target : null;
+  drag.drop = valid;
+  setDropTarget(valid);
   updateOverlay();
 });
 
@@ -285,9 +390,16 @@ window.addEventListener('pointerup', () => {
     resizing = null;
   }
   if (drag) {
-    if (drag.moved) { pushHistory(); updateInspector(); }
+    drag.el.classList.remove('dragging');
+    if (drag.moved) {
+      if (!(drag.drop && reparentElement(drag.el, drag.drop))) {
+        pushHistory();
+        updateInspector();
+      }
+    }
     drag = null;
   }
+  setDropTarget(null);
 });
 
 overlay.addEventListener('pointerdown', e => {
@@ -496,6 +608,38 @@ layerList.addEventListener('contextmenu', e => {
   if (!el) return;
   e.preventDefault();
   showCtx(e.clientX, e.clientY, el);
+});
+layerList.addEventListener('dragstart', e => {
+  const row = e.target.closest('.layer-row');
+  if (!row) { e.preventDefault(); return; }
+  if (e.target.closest('button')) { e.preventDefault(); return; }
+  e.dataTransfer.setData('text/plain', 'layer:' + row.dataset.target);
+  e.dataTransfer.effectAllowed = 'move';
+  row.classList.add('dragging');
+});
+layerList.addEventListener('dragend', () => {
+  $$('.layer-row.dragging,.layer-row.drop-over').forEach(r => r.classList.remove('dragging', 'drop-over'));
+});
+layerList.addEventListener('dragover', e => {
+  const row = e.target.closest('.layer-row');
+  if (!row) return;
+  e.preventDefault();
+  $$('.layer-row.drop-over').forEach(r => r.classList.remove('drop-over'));
+  row.classList.add('drop-over');
+});
+layerList.addEventListener('dragleave', e => {
+  if (e.target.closest('.layer-row')) e.target.closest('.layer-row').classList.remove('drop-over');
+});
+layerList.addEventListener('drop', e => {
+  const row = e.target.closest('.layer-row');
+  const data = e.dataTransfer.getData('text/plain');
+  if (!row || !data.startsWith('layer:')) return;
+  e.preventDefault();
+  const dragged = document.getElementById(data.slice(6));
+  const target = document.getElementById(row.dataset.target);
+  const parent = target ? nearestDropContainer(target) : null;
+  if (dragged && parent) reparentElement(dragged, parent);
+  $$('.layer-row.drop-over').forEach(r => r.classList.remove('drop-over'));
 });
 
 /* inspector */
@@ -788,8 +932,11 @@ function duplicateSelected() {
     return;
   }
   const data = serializeNode(selected);
-  const fr = frameOf(selected);
-  insertSerialized(data, fr, data.left + 24, data.top + 24, data.name + ' 副本');
+  const parent = isContainer(selected.parentElement) ? selected.parentElement : (nearestContainer(selected.parentElement) || frameOf(selected));
+  const ps = designSize(parent);
+  const left = parent === selected.parentElement ? selected.offsetLeft + 24 : (ps.w - data.w) / 2;
+  const top = parent === selected.parentElement ? selected.offsetTop + 24 : 40;
+  insertSerialized(data, parent, left, top, data.name + ' 副本');
 }
 
 /* device popup */
@@ -856,11 +1003,13 @@ function serializeNode(el) {
   return { name: el.dataset.name || '图层', w: Math.round(el.offsetWidth), h: Math.round(el.offsetHeight), left: Math.round(left), top: Math.round(top), html: clone.outerHTML };
 }
 
-function insertSerialized(data, fr, left, top, name) {
-  if (!fr) return null;
+function insertSerialized(data, parent, left, top, name) {
+  if (!parent) return null;
+  ensurePositioned(parent);
+  const ps = designSize(parent);
   const w = Math.max(8, data.w || 100), h = Math.max(8, data.h || 40);
-  const x = Math.max(0, Math.min(fr.offsetWidth - w, left));
-  const y = Math.max(0, Math.min(fr.offsetHeight - h, top));
+  const x = Math.max(0, Math.min(ps.w - w, left));
+  const y = Math.max(0, Math.min(ps.h - h, top));
   const el = document.createElement('div');
   el.className = 'el';
   el.id = 'el-' + (++elSeq);
@@ -870,12 +1019,14 @@ function insertSerialized(data, fr, left, top, name) {
   el.dataset.removable = '1';
   el.style.cssText = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${w}px;height:${h}px`;
   el.innerHTML = data.html;
-  fr.appendChild(el);
+  parent.appendChild(el);
+  let p = parent;
+  while (p && p !== framesEl) { if (p.id) collapsed.delete(p.id); p = p.parentElement; }
   prepareTree();
   pushHistory();
   renderLayers();
   select(el);
-  toast('已添加到「' + (fr.dataset.name || '画板') + '」');
+  toast('已添加到「' + (parent.dataset.name || '画板') + '」');
   return el;
 }
 
@@ -890,13 +1041,13 @@ function copySelected() {
 function pasteClipboard() {
   if (!clipboard) { toast('剪贴板为空'); return; }
   const safeFrame = clipboard.frame && document.contains(clipboard.frame) ? clipboard.frame : null;
-  const fr = frameOf(selected) || safeFrame || $$('.frame')[0];
-  if (!fr) return;
+  const parent = insertionTarget() || safeFrame || $$('.frame')[0];
+  if (!parent) return;
   clipboard.offset += 24;
   let left, top;
-  if (safeFrame === fr) { left = clipboard.left + clipboard.offset; top = clipboard.top + clipboard.offset; }
-  else { left = (fr.offsetWidth - clipboard.w) / 2; top = 100 + clipboard.offset; }
-  insertSerialized(clipboard, fr, left, top, clipboard.name);
+  if (safeFrame === parent) { left = clipboard.left + clipboard.offset; top = clipboard.top + clipboard.offset; }
+  else { const ps = designSize(parent); left = (ps.w - clipboard.w) / 2; top = 40 + clipboard.offset; }
+  insertSerialized(clipboard, parent, left, top, clipboard.name);
   toast('已粘贴');
 }
 $('#copyBtn').addEventListener('click', copySelected);
@@ -924,7 +1075,7 @@ function renderPrefabs() {
   $('#prefabGrid').innerHTML = prefabs.map(p => {
     const pw = Math.max(1, p.w || 1), ph = Math.max(1, p.h || 1);
     const s = Math.min(88 / pw, 54 / ph, 1);
-    return `<div class="prefab-card" data-prefab="${p.id}">
+    return `<div class="prefab-card" data-prefab="${p.id}" draggable="true">
       <button class="prefab-del" data-del="${p.id}" title="删除预制件"><svg><use href="#i-x"/></svg></button>
       <div class="prefab-thumb"><div class="prefab-scale-wrap" style="width:${pw * s}px;height:${ph * s}px"><div class="prefab-scaled" style="width:${pw}px;height:${ph}px;transform:scale(${s})">${p.html}</div></div></div>
       <div class="prefab-meta"><span class="prefab-name">${escapeHtml(p.name)}</span><span class="prefab-size">${p.w} × ${p.h}</span></div>
@@ -932,6 +1083,12 @@ function renderPrefabs() {
   }).join('');
 }
 $('#prefabBtn').addEventListener('click', saveSelectedPrefab);
+$('#prefabGrid').addEventListener('dragstart', e => {
+  const card = e.target.closest('.prefab-card');
+  if (!card) return;
+  e.dataTransfer.setData('text/plain', 'prefab:' + card.dataset.prefab);
+  e.dataTransfer.effectAllowed = 'copy';
+});
 $('#prefabGrid').addEventListener('click', e => {
   const del = e.target.closest('.prefab-del');
   if (del) {
@@ -944,18 +1101,25 @@ $('#prefabGrid').addEventListener('click', e => {
   if (!card) return;
   const p = prefabs.find(x => x.id === card.dataset.prefab);
   if (!p) return;
-  const fr = artboardOf(selected) || $$('.frame')[0];
-  if (!fr) return;
-  insertSerialized(p, fr, (fr.offsetWidth - p.w) / 2, 100, p.name);
+  const parent = insertionTarget() || $$('.frame')[0];
+  if (!parent) return;
+  const ps = designSize(parent);
+  insertSerialized(p, parent, (ps.w - p.w) / 2, 40, p.name);
 });
 
 /* insert elements */
-function insertEl({ w, h, name, cls = '', html, x, y }) {
-  const fr = artboardOf(selected) || $$('.frame')[0];
-  if (!fr) return null;
+function insertEl({ w, h, name, cls = '', html, x, y, parent }) {
+  const target = parent || insertionTarget() || $$('.frame')[0];
+  if (!target) return null;
+  ensurePositioned(target);
+  const ts = designSize(target);
   const id = 'el-' + (++elSeq);
-  const left = x != null ? Math.round(x) : Math.round((fr.offsetWidth - w) / 2);
-  const top = y != null ? Math.round(y) : Math.round(100 + (elSeq % 6) * 22);
+  const maxX = Math.max(0, ts.w - w);
+  const maxY = Math.max(0, ts.h - h);
+  let left = x != null ? Math.round(x) : Math.round((ts.w - w) / 2);
+  let top = y != null ? Math.round(y) : Math.round(40 + (elSeq % 6) * 22);
+  left = Math.max(0, Math.min(maxX, left));
+  top = Math.max(0, Math.min(maxY, top));
   const el = document.createElement('div');
   el.className = 'el ' + cls;
   el.id = id;
@@ -965,12 +1129,14 @@ function insertEl({ w, h, name, cls = '', html, x, y }) {
   el.dataset.removable = '1';
   el.style.cssText = `left:${left}px;top:${top}px;width:${w}px;height:${h}px`;
   el.innerHTML = html;
-  fr.appendChild(el);
+  target.appendChild(el);
+  let p = target;
+  while (p && p !== framesEl) { if (p.id) collapsed.delete(p.id); p = p.parentElement; }
   prepareTree();
   pushHistory();
   renderLayers();
   select(el);
-  toast('已添加到「' + (fr.dataset.name || '画板') + '」');
+  toast('已添加到「' + (target.dataset.name || '画板') + '」');
   return el;
 }
 
@@ -988,7 +1154,13 @@ const COMPONENTS = [
   { name: '弹窗', w: 300, h: 172, preview: '<span class="cp-modal"></span>', html: '<div class="ui-modal"><strong>对话框标题</strong><p>用于确认关键操作，说明文字保持简短。</p><div class="um-foot"><button class="ui-btn">取消</button><button class="ui-btn primary">确认</button></div></div>' },
   { name: '图片', w: 220, h: 140, preview: '<span class="cp-img"></span>', html: '<div class="el-img" style="width:100%;height:100%"><svg><use href="#i-image"/></svg></div>' }
 ];
-$('#compGrid').innerHTML = COMPONENTS.map((c, i) => `<button class="comp-card" data-comp="${i}"><span class="comp-prev">${c.preview}</span><span class="comp-name">${c.name}</span></button>`).join('');
+$('#compGrid').innerHTML = COMPONENTS.map((c, i) => `<button class="comp-card" data-comp="${i}" draggable="true"><span class="comp-prev">${c.preview}</span><span class="comp-name">${c.name}</span></button>`).join('');
+$('#compGrid').addEventListener('dragstart', e => {
+  const card = e.target.closest('.comp-card');
+  if (!card) return;
+  e.dataTransfer.setData('text/plain', 'comp:' + card.dataset.comp);
+  e.dataTransfer.effectAllowed = 'copy';
+});
 $('#compGrid').addEventListener('click', e => {
   const card = e.target.closest('.comp-card');
   if (!card) return;
@@ -1011,21 +1183,49 @@ grid.addEventListener('click', e => {
 grid.addEventListener('dragstart', e => {
   const cell = e.target.closest('.icon-cell');
   if (!cell) return;
-  e.dataTransfer.setData('text/plain', cell.dataset.icon);
+  e.dataTransfer.setData('text/plain', 'icon:' + cell.dataset.icon);
   e.dataTransfer.effectAllowed = 'copy';
 });
-framesEl.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/plain')) e.preventDefault(); });
-framesEl.addEventListener('drop', e => {
-  const name = e.dataTransfer.getData('text/plain');
-  if (!name || !ICONS[name]) return;
+framesEl.addEventListener('dragover', e => {
+  if (!e.dataTransfer.types.includes('text/plain')) return;
   e.preventDefault();
-  const frame = $$('.frame').find(f => { const r = f.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
-  if (!frame) return;
-  const r = frame.getBoundingClientRect();
-  const x = Math.max(0, Math.min(frame.offsetWidth - 28, (e.clientX - r.left) / scale - 14));
-  const y = Math.max(0, Math.min(frame.offsetHeight - 28, (e.clientY - r.top) / scale - 14));
-  select(frame);
-  insertEl({ w: 28, h: 28, name: '图标', cls: 'el-icon', html: `<svg><use href="#i-${name}"/></svg>`, x, y });
+  setDropTarget(containerAtPoint(e.clientX, e.clientY, null));
+});
+document.addEventListener('dragend', () => setDropTarget(null));
+framesEl.addEventListener('drop', e => {
+  e.preventDefault();
+  setDropTarget(null);
+  const data = e.dataTransfer.getData('text/plain');
+  if (!data) return;
+  const inFrame = $$('.frame').some(f => {
+    const r = f.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  });
+  if (!inFrame) return;
+  if (data.startsWith('layer:')) {
+    const el = document.getElementById(data.slice(6));
+    const parent = containerAtPoint(e.clientX, e.clientY, el);
+    if (el && parent) reparentElement(el, parent);
+    return;
+  }
+  const parent = containerAtPoint(e.clientX, e.clientY, null) || $$('.frame')[0];
+  if (!parent) return;
+  const r = parent.getBoundingClientRect();
+  const cx = (e.clientX - r.left) / scale;
+  const cy = (e.clientY - r.top) / scale;
+  if (data.startsWith('icon:')) {
+    const name = data.slice(5);
+    if (!ICONS[name]) return;
+    insertEl({ w: 28, h: 28, name: '图标', cls: 'el-icon', html: `<svg><use href="#i-${name}"/></svg>`, x: cx - 14, y: cy - 14, parent });
+  } else if (data.startsWith('comp:')) {
+    const c = COMPONENTS[+data.slice(5)];
+    if (!c) return;
+    insertEl({ w: c.w, h: c.h, name: c.name, html: c.html, x: cx - c.w / 2, y: cy - c.h / 2, parent });
+  } else if (data.startsWith('prefab:')) {
+    const p = prefabs.find(x => x.id === data.slice(7));
+    if (!p) return;
+    insertSerialized(p, parent, cx - p.w / 2, cy - p.h / 2, p.name);
+  }
 });
 
 /* context menu */
