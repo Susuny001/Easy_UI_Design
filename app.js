@@ -318,11 +318,15 @@ document.addEventListener('focusout', e => {
 document.addEventListener('keydown', e => {
   const t = e.target;
   if (t.isContentEditable || /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return;
-  if ((e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); $('#delBtn').click(); }
-  if (e.key === 'Escape') select($$('.frame')[0]);
   const k = e.key.toLowerCase();
-  if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-  if (!e.metaKey && !e.ctrlKey) {
+  const mod = e.metaKey || e.ctrlKey;
+  if ((e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); $('#delBtn').click(); }
+  if (e.key === 'Escape') { hideCtx(); select($$('.frame')[0]); }
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && k === 'c') { e.preventDefault(); copySelected(); return; }
+  if (mod && k === 'v') { e.preventDefault(); pasteClipboard(); return; }
+  if (mod && k === 'd') { e.preventDefault(); duplicateSelected(); return; }
+  if (!mod) {
     const map = { v: 'select', f: 'frame', r: 'shape', t: 'text', i: 'icon' };
     const tool = map[k];
     if (tool) $(`.tool[data-tool="${tool}"]`)?.click();
@@ -645,6 +649,222 @@ framesEl.addEventListener('drop', e => {
   insertEl({ w: 28, h: 28, name: '图标', cls: 'el-icon', html: `<svg><use href="#i-${name}"/></svg>`, x, y });
 });
 
+/* ---------- copy / prefabs ---------- */
+const PREFAB_KEY = 'ui-design-prefabs-v1';
+let prefabs = [];
+let clipboard = null;
+
+try {
+  prefabs = JSON.parse(localStorage.getItem(PREFAB_KEY) || '[]').filter(p => p && p.html);
+} catch (err) {
+  prefabs = [];
+}
+
+function serializeNode(el) {
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+  clone.querySelectorAll('[data-id]').forEach(n => n.removeAttribute('data-id'));
+  clone.removeAttribute('id');
+  clone.removeAttribute('data-id');
+  clone.removeAttribute('data-sel');
+  clone.removeAttribute('data-name');
+  if (clone.style) {
+    clone.style.position = 'relative';
+    clone.style.left = 'auto';
+    clone.style.top = 'auto';
+    clone.style.right = 'auto';
+    clone.style.bottom = 'auto';
+    clone.style.margin = '0';
+    clone.style.width = '100%';
+    clone.style.height = '100%';
+  }
+  const fr = frameOf(el);
+  let left = el.offsetLeft;
+  let top = el.offsetTop;
+  if (fr) {
+    const er = el.getBoundingClientRect();
+    const frr = fr.getBoundingClientRect();
+    left = (er.left - frr.left) / scale;
+    top = (er.top - frr.top) / scale;
+  }
+  return {
+    name: el.dataset.name || '图层',
+    w: Math.round(el.offsetWidth),
+    h: Math.round(el.offsetHeight),
+    left: Math.round(left),
+    top: Math.round(top),
+    html: clone.outerHTML
+  };
+}
+
+function insertSerialized(data, fr, left, top, name) {
+  if (!fr) return null;
+  const w = Math.max(8, data.w || 100);
+  const h = Math.max(8, data.h || 40);
+  const x = Math.max(0, Math.min(fr.offsetWidth - w, left));
+  const y = Math.max(0, Math.min(fr.offsetHeight - h, top));
+  const el = document.createElement('div');
+  el.className = 'el';
+  el.id = 'el-' + (++elSeq);
+  el.setAttribute('data-sel', '');
+  el.dataset.id = el.id;
+  el.dataset.name = name || data.name || '图层';
+  el.dataset.removable = '1';
+  el.style.cssText = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${w}px;height:${h}px`;
+  el.innerHTML = data.html;
+  fr.appendChild(el);
+  prepareTree();
+  pushHistory();
+  renderLayers();
+  select(el);
+  return el;
+}
+
+function copySelected() {
+  if (!selected) { toast('未选中图层'); return false; }
+  if (selected.classList.contains('frame')) { toast('画板不能复制'); return false; }
+  clipboard = serializeNode(selected);
+  clipboard.frame = frameOf(selected);
+  clipboard.offset = 0;
+  toast('已复制「' + clipboard.name + '」');
+  return true;
+}
+
+function pasteClipboard() {
+  if (!clipboard) { toast('剪贴板为空'); return; }
+  const safeFrame = clipboard.frame && document.contains(clipboard.frame) ? clipboard.frame : null;
+  const fr = frameOf(selected) || safeFrame || $$('.frame')[0];
+  if (!fr) return;
+  clipboard.offset += 24;
+  let left, top;
+  if (safeFrame === fr || clipboard.frame === fr) {
+    left = clipboard.left + clipboard.offset;
+    top = clipboard.top + clipboard.offset;
+  } else {
+    left = (fr.offsetWidth - clipboard.w) / 2;
+    top = 100 + clipboard.offset;
+  }
+  insertSerialized(clipboard, fr, left, top, clipboard.name);
+  toast('已粘贴');
+}
+
+function duplicateSelected() {
+  if (!selected) { toast('未选中图层'); return; }
+  if (selected.classList.contains('frame')) { toast('画板不能复制'); return; }
+  const data = serializeNode(selected);
+  const fr = frameOf(selected);
+  insertSerialized(data, fr, data.left + 24, data.top + 24, data.name + ' 副本');
+  toast('已创建副本');
+}
+
+function persistPrefabs() {
+  try { localStorage.setItem(PREFAB_KEY, JSON.stringify(prefabs)); } catch (err) {}
+}
+
+function saveSelectedPrefab() {
+  if (!selected) { toast('未选中图层'); return; }
+  if (selected.classList.contains('frame')) { toast('画板不能存为预制件'); return; }
+  const data = serializeNode(selected);
+  let base = data.name || '预制件';
+  let name = base;
+  let i = 2;
+  while (prefabs.some(p => p.name === name)) name = base + ' ' + i++;
+  prefabs.unshift({
+    id: 'p-' + Date.now().toString(36),
+    name,
+    w: data.w,
+    h: data.h,
+    html: data.html
+  });
+  persistPrefabs();
+  renderPrefabs();
+  setTab('prefabs');
+  toast('已存为预制件「' + name + '」');
+}
+
+function renderPrefabs() {
+  const empty = $('#prefabEmpty');
+  empty.classList.toggle('hide', prefabs.length > 0);
+  $('#prefabGrid').classList.toggle('hide', prefabs.length === 0);
+  $('#prefabGrid').innerHTML = prefabs.map(p => {
+    const pw = Math.max(1, p.w || 1);
+    const ph = Math.max(1, p.h || 1);
+    const s = Math.min(88 / pw, 54 / ph, 1);
+    return `<div class="prefab-card" data-prefab="${p.id}">
+      <button class="prefab-del" data-del="${p.id}" title="删除预制件"><svg><use href="#i-x"/></svg></button>
+      <div class="prefab-thumb">
+        <div class="prefab-scale-wrap" style="width:${pw * s}px;height:${ph * s}px">
+          <div class="prefab-scaled" style="width:${pw}px;height:${ph}px;transform:scale(${s})">${p.html}</div>
+        </div>
+      </div>
+      <div class="prefab-meta"><span class="prefab-name">${escapeHtml(p.name)}</span><span class="prefab-size">${p.w} × ${p.h}</span></div>
+    </div>`;
+  }).join('');
+}
+
+$('#prefabBtn').addEventListener('click', saveSelectedPrefab);
+
+$('#prefabGrid').addEventListener('click', e => {
+  const del = e.target.closest('.prefab-del');
+  if (del) {
+    e.stopPropagation();
+    prefabs = prefabs.filter(p => p.id !== del.dataset.del);
+    persistPrefabs();
+    renderPrefabs();
+    toast('已删除预制件');
+    return;
+  }
+  const card = e.target.closest('.prefab-card');
+  if (!card) return;
+  const p = prefabs.find(x => x.id === card.dataset.prefab);
+  if (!p) return;
+  const fr = frameOf(selected) || $$('.frame')[0];
+  insertSerialized(p, fr, (fr.offsetWidth - p.w) / 2, 100, p.name);
+  toast('已放置预制件「' + p.name + '」');
+});
+
+/* context menu */
+const ctxMenu = $('#ctxMenu');
+function hideCtx() { ctxMenu.classList.add('hide'); }
+function showCtx(x, y, el) {
+  select(el);
+  const pasteItem = ctxMenu.querySelector('[data-act="paste"]');
+  pasteItem.classList.toggle('disabled', !clipboard);
+  ctxMenu.classList.remove('hide');
+  const r = ctxMenu.getBoundingClientRect();
+  ctxMenu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  ctxMenu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+}
+framesEl.addEventListener('contextmenu', e => {
+  const el = e.target.closest('[data-sel]');
+  if (!el) return;
+  e.preventDefault();
+  showCtx(e.clientX, e.clientY, el);
+});
+layerList.addEventListener('contextmenu', e => {
+  const row = e.target.closest('.layer-row');
+  if (!row) return;
+  const el = document.getElementById(row.dataset.target);
+  if (!el) return;
+  e.preventDefault();
+  showCtx(e.clientX, e.clientY, el);
+});
+ctxMenu.addEventListener('click', e => {
+  const item = e.target.closest('.ctx-item');
+  if (!item || item.classList.contains('disabled')) return;
+  const act = item.dataset.act;
+  hideCtx();
+  if (act === 'copy') copySelected();
+  if (act === 'paste') pasteClipboard();
+  if (act === 'duplicate') duplicateSelected();
+  if (act === 'prefab') saveSelectedPrefab();
+  if (act === 'delete') $('#delBtn').click();
+});
+document.addEventListener('pointerdown', e => {
+  if (!ctxMenu.classList.contains('hide') && !ctxMenu.contains(e.target)) hideCtx();
+}, true);
+window.addEventListener('blur', hideCtx);
+
 /* ---------- tabs & tools ---------- */
 function setTab(name) {
   $$('.seg-btn').forEach(b => b.classList.toggle('is-on', b.dataset.tab === name));
@@ -715,6 +935,7 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f2e
 });
 
 /* ---------- init ---------- */
+renderPrefabs();
 fit();
 renderLayers();
 select($$('.frame')[0]);

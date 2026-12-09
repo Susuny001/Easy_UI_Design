@@ -86,7 +86,8 @@ Object.assign(ICONS, {
   'align-center': '<path d="M4 6h16M7 12h10M5.5 18h13"/>',
   'align-right': '<path d="M4 6h16M10 12h10M7 18h13"/>',
   'check-circle': '<circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.4 2.4 4.6-4.8"/>',
-  sliders: '<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/>'
+  sliders: '<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/>',
+  clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h4"/>'
 });
 
 window.ICONS = ICONS;

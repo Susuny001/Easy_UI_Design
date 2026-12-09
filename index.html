@@ -52,6 +52,7 @@
         <button class="seg-btn is-on" data-tab="layers">图层</button>
         <button class="seg-btn" data-tab="components">组件</button>
         <button class="seg-btn" data-tab="icons">图标</button>
+        <button class="seg-btn" data-tab="prefabs">预制件</button>
       </div>
 
       <div class="tab-body" data-panel="layers">
@@ -73,6 +74,11 @@
         <div class="search"><svg><use href="#i-search"/></svg><input id="iconSearch" placeholder="搜索图标" autocomplete="off"></div>
         <div class="icon-grid" id="iconGrid"></div>
         <div class="icon-empty hide" id="iconEmpty">无匹配图标</div>
+      </div>
+
+      <div class="tab-body hide" data-panel="prefabs">
+        <div class="prefab-grid" id="prefabGrid"></div>
+        <div class="prefab-empty" id="prefabEmpty">暂无预制件</div>
       </div>
     </aside>
 
@@ -198,7 +204,10 @@
           <span class="eyebrow">选中</span>
           <div class="ins-title" id="selName">设计系统</div>
         </div>
-        <button class="mini-btn danger" id="delBtn" title="删除"><svg><use href="#i-trash"/></svg></button>
+        <div class="head-actions">
+          <button class="mini-btn" id="prefabBtn" title="存为预制件"><svg><use href="#i-bookmark"/></svg></button>
+          <button class="mini-btn danger" id="delBtn" title="删除"><svg><use href="#i-trash"/></svg></button>
+        </div>
       </div>
 
       <div class="ins-section">
@@ -261,6 +270,15 @@
   </main>
 
   <div class="toast" id="toast"></div>
+
+  <div class="ctx-menu hide" id="ctxMenu">
+    <button class="ctx-item" data-act="copy"><svg><use href="#i-copy"/></svg>复制<kbd>⌘C</kbd></button>
+    <button class="ctx-item" data-act="paste"><svg><use href="#i-clipboard"/></svg>粘贴<kbd>⌘V</kbd></button>
+    <button class="ctx-item" data-act="duplicate"><svg><use href="#i-layers"/></svg>创建副本<kbd>⌘D</kbd></button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-act="prefab"><svg><use href="#i-bookmark"/></svg>存为预制件</button>
+    <button class="ctx-item" data-act="delete"><svg><use href="#i-trash"/></svg>删除<kbd>⌫</kbd></button>
+  </div>
 </div>
 
 <script src="icons.js"></script>
