@@ -143,8 +143,8 @@ body.hide-right .panel.right{display:none}
 .ruler-y{position:absolute;top:22px;left:0;bottom:0;width:22px;background:#f4f4f1;border-right:1px solid #dddDD6;z-index:5;background-image:repeating-linear-gradient(0deg,#b9b9b1 0 1px,transparent 1px 10px);background-size:6px 100%;background-position:16px 0;background-repeat:repeat-y}
 .ruler-corner{position:absolute;top:0;left:0;width:22px;height:22px;background:#efefec;border-right:1px solid #dddDD6;border-bottom:1px solid #dddDD6;z-index:6}
 .canvas-view{position:absolute;inset:22px 0 0 22px;display:flex;align-items:center;justify-content:center;padding:24px;overflow:hidden;cursor:default}
-.scene-wrap{flex:none;position:relative;will-change:transform}
-.scene{display:inline-block;position:relative;padding:54px 56px 56px;transform-origin:top left}
+.scene-wrap{flex:none;position:relative}
+.scene{display:inline-block;position:relative;padding:54px 56px 56px}
 .frames{display:flex;align-items:flex-start;gap:56px}
 .frame-wrap{position:relative;flex:none}
 .frame-label{display:flex;align-items:center;gap:8px;height:24px;font-size:10.5px;color:#82827a;user-select:none}

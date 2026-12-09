@@ -308,27 +308,64 @@ overlay.addEventListener('pointerdown', e => {
 });
 
 /* canvas pan / zoom */
-function applyPan() { sceneWrap.style.transform = `translate(${panX}px, ${panY}px)`; }
+function applyPan() {
+  sceneWrap.style.left = panX + 'px';
+  sceneWrap.style.top = panY + 'px';
+}
+function naturalSceneSize() {
+  const fs = $$('.frame', framesEl);
+  if (!fs.length) return { w: 0, h: 0 };
+  const z = parseFloat(scene.style.zoom) || 1;
+  const sc = getComputedStyle(scene);
+  const fc = getComputedStyle(framesEl);
+  const padX = parseFloat(sc.paddingLeft) + parseFloat(sc.paddingRight);
+  const padY = parseFloat(sc.paddingTop) + parseFloat(sc.paddingBottom);
+  const gap = parseFloat(fc.columnGap) || 0;
+  const rects = fs.map(f => f.getBoundingClientRect());
+  const totalW = rects.reduce((a, r) => a + r.width / z, 0) + gap * (fs.length - 1);
+  const maxH = Math.max(...rects.map(r => r.height / z));
+  const label = $('.frame-label', framesEl);
+  const labelH = label ? label.getBoundingClientRect().height / z : 0;
+  return { w: totalW + padX, h: maxH + labelH + padY };
+}
 function updateSceneSize() {
-  sceneWrap.style.width = scene.scrollWidth * scale + 'px';
-  sceneWrap.style.height = scene.scrollHeight * scale + 'px';
+  const { w, h } = naturalSceneSize();
+  sceneWrap.style.width = w * scale + 'px';
+  sceneWrap.style.height = h * scale + 'px';
 }
 function applyScale() {
-  scene.style.transform = `scale(${scale})`;
+  scene.style.zoom = scale;
   updateSceneSize();
   applyPan();
   $('#zoomVal').textContent = Math.round(scale * 100) + '%';
   updateOverlay();
 }
 function fit() {
-  sceneWrap.style.width = 'auto';
-  sceneWrap.style.height = 'auto';
-  const w = scene.scrollWidth, h = scene.scrollHeight;
+  scene.style.zoom = '1';
+  const { w, h } = naturalSceneSize();
   if (!w || !h) return;
   const s = Math.min((canvasView.clientWidth - 32) / w, (canvasView.clientHeight - 32) / h, 1.15);
   scale = Math.max(0.2, Math.round(s * 100) / 100);
   panX = 0; panY = 0;
   applyScale();
+}
+function initialView() {
+  scene.style.zoom = '1';
+  const { w, h } = naturalSceneSize();
+  if (!w || !h) return;
+  const s = Math.min((canvasView.clientWidth - 32) / w, (canvasView.clientHeight - 32) / h, 1.15);
+  if (s < 0.8) {
+    scale = 1;
+    panX = 0; panY = 0;
+    applyScale();
+    const vr = canvasView.getBoundingClientRect();
+    const r = sceneWrap.getBoundingClientRect();
+    panX = 24 - (r.left - vr.left);
+    panY = 24 - (r.top - vr.top);
+    applyPan();
+  } else {
+    fit();
+  }
 }
 function zoomAt(cx, cy, factor) {
   const ns = Math.min(2.5, Math.max(0.2, scale * factor));
@@ -767,6 +804,11 @@ $('#addFrameBtn').addEventListener('click', e => {
   } else devicePop.classList.add('hide');
 });
 $('#renameBtn').addEventListener('click', renameSelected);
+$('#resetBtn').addEventListener('click', () => {
+  if (!window.confirm('重置画布？当前画布内容会清空。')) return;
+  try { localStorage.removeItem(SCENE_KEY); } catch (e) {}
+  location.reload();
+});
 devicePop.addEventListener('click', e => {
   const item = e.target.closest('[data-device]');
   if (!item) return;
@@ -1080,7 +1122,7 @@ const initialFramesHTML = framesEl.innerHTML;
 if (window.innerWidth <= 1280) docRoot.classList.add('hide-right');
 $('#panelToggle').addEventListener('click', () => {
   docRoot.classList.toggle('hide-right');
-  setTimeout(fit, 30);
+  setTimeout(applyScale, 30);
 });
 try {
   const saved = localStorage.getItem(SCENE_KEY);
@@ -1088,12 +1130,12 @@ try {
 } catch (e) {}
 renderPrefabs();
 updateFrameLabels();
-fit();
 prepareTree();
 collapseAllLayers();
 renderLayers();
+initialView();
 select($$('.frame')[0]);
 pushHistory();
-window.addEventListener('resize', fit);
-window.addEventListener('load', fit);
+window.addEventListener('resize', applyScale);
+window.addEventListener('load', applyScale);
 
