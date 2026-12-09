@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>笔记界面 · Canvas</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="sprite" id="sprite" aria-hidden="true"></svg>
+
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="logo"><svg><use href="#i-pen"/></svg></div>
+      <div class="doc">
+        <span class="doc-name">笔记界面</span>
+        <span class="saved"><i></i>已保存</span>
+      </div>
+    </div>
+
+    <div class="tools">
+      <button class="tool is-active" data-tool="select" title="选择"><svg><use href="#i-cursor"/></svg></button>
+      <button class="tool" data-tool="frame" title="画板"><svg><use href="#i-frame"/></svg></button>
+      <button class="tool" data-tool="text" title="文本"><svg><use href="#i-type"/></svg></button>
+      <button class="tool" data-tool="shape" title="形状"><svg><use href="#i-square"/></svg></button>
+      <button class="tool" data-tool="icon" title="图标"><svg><use href="#i-star"/></svg></button>
+      <button class="tool" data-tool="image" title="图片"><svg><use href="#i-image"/></svg></button>
+      <span class="divide"></span>
+      <button class="tool" id="undo" title="撤销"><svg><use href="#i-undo"/></svg></button>
+      <button class="tool" id="redo" title="重做"><svg><use href="#i-redo"/></svg></button>
+    </div>
+
+    <div class="tb-right">
+      <div class="zoom">
+        <button id="zoomOut"><svg><use href="#i-minus"/></svg></button>
+        <span id="zoomVal">100%</span>
+        <button id="zoomIn"><svg><use href="#i-plus"/></svg></button>
+      </div>
+      <button class="btn ghost" id="previewBtn"><svg><use href="#i-eye"/></svg><span>预览</span></button>
+      <button class="btn dark" id="exportBtn"><svg><use href="#i-download"/></svg><span>导出</span></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="panel left" id="leftPanel">
+      <div class="seg">
+        <button class="seg-btn is-on" data-tab="layers">图层</button>
+        <button class="seg-btn" data-tab="icons">图标</button>
+        <button class="seg-btn" data-tab="blocks">组件</button>
+      </div>
+
+      <div class="tab-body" data-panel="layers">
+        <div class="layer-toolbar">
+          <span class="layer-title">页面</span>
+          <div class="layer-actions">
+            <button title="新建页面"><svg><use href="#i-plus"/></svg></button>
+            <button title="更多"><svg><use href="#i-more-h"/></svg></button>
+          </div>
+        </div>
+        <div class="layers" id="layerList">
+          <div class="layer-row" data-target="artboardRoot" data-depth="0"><svg><use href="#i-frame"/></svg><span>笔记界面</span></div>
+          <div class="layer-row" data-target="nwBar" data-depth="1"><svg><use href="#i-layout"/></svg><span>窗口栏</span></div>
+          <div class="layer-row" data-target="nwSide" data-depth="1"><svg><use href="#i-sidebar"/></svg><span>侧边栏</span></div>
+          <div class="layer-row" data-target="sideNav" data-depth="2"><svg><use href="#i-list"/></svg><span>导航项</span></div>
+          <div class="layer-row" data-target="sideTags" data-depth="2"><svg><use href="#i-tag"/></svg><span>标签组</span></div>
+          <div class="layer-row" data-target="nwList" data-depth="1"><svg><use href="#i-list"/></svg><span>笔记列表</span></div>
+          <div class="layer-row" data-target="noteItem" data-depth="2"><svg><use href="#i-file-text"/></svg><span>笔记卡片</span></div>
+          <div class="layer-row" data-target="nwEdit" data-depth="1"><svg><use href="#i-edit"/></svg><span>编辑器</span></div>
+          <div class="layer-row" data-target="editorToolbar" data-depth="2"><svg><use href="#i-layers"/></svg><span>工具栏</span></div>
+          <div class="layer-row" data-target="docTitle" data-depth="2"><svg><use href="#i-type"/></svg><span>标题</span></div>
+          <div class="layer-row" data-target="docBody" data-depth="2"><svg><use href="#i-file-text"/></svg><span>正文</span></div>
+          <div class="layer-row" data-target="docCheck" data-depth="3"><svg><use href="#i-check-square"/></svg><span>待办清单</span></div>
+          <div class="layer-row" data-target="docQuote" data-depth="3"><svg><use href="#i-quote"/></svg><span>引用</span></div>
+          <div class="layer-row" data-target="docCode" data-depth="3"><svg><use href="#i-code"/></svg><span>代码块</span></div>
+        </div>
+      </div>
+
+      <div class="tab-body hide" data-panel="icons">
+        <div class="search"><svg><use href="#i-search"/></svg><input id="iconSearch" placeholder="搜索图标" autocomplete="off"></div>
+        <div class="icon-grid" id="iconGrid"></div>
+        <div class="icon-empty hide" id="iconEmpty">无匹配图标</div>
+      </div>
+
+      <div class="tab-body hide" data-panel="blocks">
+        <div class="block-grid" id="blockGrid"></div>
+      </div>
+    </aside>
+
+    <section class="stage" id="stage">
+      <div class="artboard-wrap" id="artboardWrap">
+        <div class="artboard" id="artboard" data-sel data-id="artboardRoot">
+          <div class="noteswin">
+            <div class="nw-bar" data-sel data-id="nwBar" data-name="窗口栏">
+              <button class="win-btn"><svg><use href="#i-sidebar"/></svg></button>
+              <div class="win-title">笔记</div>
+              <div class="win-actions">
+                <button class="win-btn"><svg><use href="#i-search"/></svg></button>
+                <button class="win-btn"><svg><use href="#i-bell"/></svg></button>
+                <span class="avatar">林</span>
+              </div>
+            </div>
+
+            <div class="nw-body">
+              <aside class="nw-side" data-sel data-id="nwSide" data-name="侧边栏">
+                <div class="side-brand">
+                  <span class="brand-mark">N</span>
+                  <span class="brand-name">笔记空间</span>
+                  <button class="mini-btn"><svg><use href="#i-more-h"/></svg></button>
+                </div>
+                <button class="new-note"><svg><use href="#i-plus"/></svg>新建笔记</button>
+
+                <nav class="nav" id="sideNav" data-sel data-name="导航项">
+                  <a class="nav-item is-on"><svg><use href="#i-file-text"/></svg><span>全部笔记</span><b>24</b></a>
+                  <a class="nav-item"><svg><use href="#i-star"/></svg><span>收藏</span><b>6</b></a>
+                  <a class="nav-item"><svg><use href="#i-clock"/></svg><span>最近</span><b>8</b></a>
+                  <a class="nav-item"><svg><use href="#i-check-square"/></svg><span>待办</span><b>5</b></a>
+                  <a class="nav-item"><svg><use href="#i-trash"/></svg><span>回收站</span></a>
+                </nav>
+
+                <div class="side-group">
+                  <div class="group-head"><span>文件夹</span><button><svg><use href="#i-plus"/></svg></button></div>
+                  <a class="nav-item folder"><svg><use href="#i-folder"/></svg><span>产品设计</span></a>
+                  <a class="nav-item folder"><svg><use href="#i-folder"/></svg><span>灵感碎片</span></a>
+                  <a class="nav-item folder"><svg><use href="#i-folder"/></svg><span>阅读笔记</span></a>
+                  <a class="nav-item folder"><svg><use href="#i-folder"/></svg><span>个人计划</span></a>
+                </div>
+
+                <div class="side-group" id="sideTags" data-sel data-name="标签组">
+                  <div class="group-head"><span>标签</span><button><svg><use href="#i-plus"/></svg></button></div>
+                  <div class="tag-list">
+                    <span class="tag"><i class="dot blue"></i>设计系统</span>
+                    <span class="tag"><i class="dot green"></i>组件</span>
+                    <span class="tag"><i class="dot amber"></i>规范</span>
+                    <span class="tag"><i class="dot violet"></i>交互</span>
+                  </div>
+                </div>
+
+                <div class="side-foot">
+                  <span class="avatar sm">林</span>
+                  <div class="user-meta"><span class="user-name">林深</span><span class="user-mail">lin@notes.app</span></div>
+                  <button class="mini-btn"><svg><use href="#i-settings"/></svg></button>
+                </div>
+              </aside>
+
+              <section class="nw-list" data-sel data-id="nwList" data-name="笔记列表">
+                <div class="list-head">
+                  <div class="list-title">全部笔记</div>
+                  <div class="list-actions">
+                    <button class="mini-btn"><svg><use href="#i-filter"/></svg></button>
+                    <button class="mini-btn"><svg><use href="#i-sort"/></svg></button>
+                  </div>
+                </div>
+                <div class="list-search"><svg><use href="#i-search"/></svg><span>搜索笔记</span><kbd>⌘ K</kbd></div>
+
+                <div class="note-list">
+                  <article class="note-item is-on" id="noteItem" data-sel data-name="笔记卡片">
+                    <div class="ni-top"><h4>设计系统 · 组件规范</h4><svg class="pin"><use href="#i-pin"/></svg></div>
+                    <p>按钮、输入框、标签与卡片的基础规范与使用边界。</p>
+                    <div class="ni-meta"><span>10:24</span><span class="tag xs"><i class="dot blue"></i>设计系统</span></div>
+                  </article>
+                  <article class="note-item">
+                    <div class="ni-top"><h4>移动端导航改版</h4><svg class="pin"><use href="#i-pin"/></svg></div>
+                    <p>底部标签栏从五项收敛到四项，主路径更短。</p>
+                    <div class="ni-meta"><span>09:12</span><span class="tag xs"><i class="dot violet"></i>交互</span></div>
+                  </article>
+                  <article class="note-item">
+                    <div class="ni-top"><h4>灵感碎片 · 09/21</h4></div>
+                    <p>留白不是空白，是内容的呼吸节奏。</p>
+                    <div class="ni-meta"><span>昨天</span><span class="tag xs"><i class="dot amber"></i>灵感</span></div>
+                  </article>
+                  <article class="note-item">
+                    <div class="ni-top"><h4>《设计中的设计》</h4></div>
+                    <p>设计不是创造，而是重新发现日常。</p>
+                    <div class="ni-meta"><span>周一</span><span class="tag xs"><i class="dot green"></i>阅读</span></div>
+                  </article>
+                  <article class="note-item">
+                    <div class="ni-top"><h4>面试复盘 · 二面</h4></div>
+                    <p>作品集讲述节奏需要再压缩，突出决策过程。</p>
+                    <div class="ni-meta"><span>12/05</span><span class="tag xs"><i class="dot rose"></i>个人</span></div>
+                  </article>
+                  <article class="note-item">
+                    <div class="ni-top"><h4>本周待办</h4></div>
+                    <p>整理组件库、输出走查文档、同步设计评审。</p>
+                    <div class="ni-meta"><span>12/04</span><span class="tag xs"><i class="dot violet"></i>计划</span></div>
+                  </article>
+                </div>
+
+                <div class="list-foot"><span>24 篇笔记</span><button class="mini-btn"><svg><use href="#i-plus"/></svg></button></div>
+              </section>
+
+              <section class="nw-edit" data-sel data-id="nwEdit" data-name="编辑器">
+                <div class="editor-toolbar" id="editorToolbar" data-sel data-name="工具栏">
+                  <div class="tb-group">
+                    <button class="ico-btn"><svg><use href="#i-bold"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-italic"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-underline"/></svg></button>
+                  </div>
+                  <span class="tb-sep"></span>
+                  <div class="tb-group">
+                    <button class="ico-btn"><svg><use href="#i-list"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-list-ordered"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-check-square"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-quote"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-code"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-link"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-image"/></svg></button>
+                  </div>
+                  <span class="tb-sep"></span>
+                  <div class="tb-group">
+                    <button class="ico-btn"><svg><use href="#i-tag"/></svg></button>
+                    <button class="ico-btn"><svg><use href="#i-more-h"/></svg></button>
+                  </div>
+                  <div class="tb-right">
+                    <button class="ico-btn"><svg><use href="#i-star"/></svg></button>
+                    <button class="share-btn">分享</button>
+                  </div>
+                </div>
+
+                <div class="editor-scroll">
+                  <div class="editor" id="docBody" data-sel data-id="docBody" data-name="正文">
+                    <div class="doc-tags">
+                      <span class="tag"><i class="dot blue"></i>设计系统</span>
+                      <span class="tag"><i class="dot green"></i>组件</span>
+                      <button class="ico-btn xs"><svg><use href="#i-plus"/></svg></button>
+                    </div>
+
+                    <h1 class="doc-title" id="docTitle" data-sel data-name="标题" contenteditable="true" spellcheck="false">设计系统 · 组件规范</h1>
+                    <div class="doc-meta">
+                      <span><svg><use href="#i-clock"/></svg>更新于 10:24</span>
+                      <span><svg><use href="#i-file-text"/></svg>1,284 字</span>
+                      <span><svg><use href="#i-user"/></svg>林深</span>
+                    </div>
+
+                    <p class="lead">组件是产品语言的字母表。这一版规范收敛了按钮、输入、标签与卡片的尺寸、状态和间距，让界面在不同场景里保持同一种语气。</p>
+
+                    <h2>01 基础规范</h2>
+                    <p>所有组件以 4px 为基准栅格，圆角统一使用 6px。主色只用于关键动作，其余层级依靠灰度与留白建立秩序。</p>
+
+                    <div class="callout">
+                      <span class="callout-ico"><svg><use href="#i-zap"/></svg></span>
+                      <div><strong>默认克制</strong><p>同一屏内只保留一个主按钮，避免视觉焦点被分散。</p></div>
+                    </div>
+
+                    <h2>02 组件清单</h2>
+                    <div class="checks" id="docCheck" data-sel data-name="待办清单">
+                      <label class="check"><span class="cbox is-done"><svg><use href="#i-check"/></svg></span><s>按钮：主按钮 / 次按钮 / 文字按钮</s></label>
+                      <label class="check"><span class="cbox is-done"><svg><use href="#i-check"/></svg></span><s>输入框：默认 / 聚焦 / 错误 / 禁用</s></label>
+                      <label class="check"><span class="cbox"><svg><use href="#i-check"/></svg></span>标签：语义色板与尺寸</label>
+                      <label class="check"><span class="cbox"><svg><use href="#i-check"/></svg></span>卡片：列表卡片与详情卡片</label>
+                    </div>
+
+                    <div class="quote" id="docQuote" data-sel data-name="引用">
+                      <p>好的规范不是限制，而是让每一次判断都有据可依。</p>
+                      <span>— 设计评审纪要</span>
+                    </div>
+
+                    <h2>03 设计变量</h2>
+                    <div class="code" id="docCode" data-sel data-name="代码块">
+                      <div class="code-bar"><span>tokens.css</span><button class="mini-btn"><svg><use href="#i-copy"/></svg></button></div>
+                      <pre><span class="c-cm">/* radius */</span>
+<span class="c-k">--radius-sm</span>: <span class="c-v">4px</span>;
+<span class="c-k">--radius-md</span>: <span class="c-v">6px</span>;
+<span class="c-k">--radius-lg</span>: <span class="c-v">10px</span>;
+
+<span class="c-cm">/* color */</span>
+<span class="c-k">--ink</span>: <span class="c-v">#17171a</span>;
+<span class="c-k">--line</span>: <span class="c-v">#e6e6e0</span>;</pre>
+                    </div>
+
+                    <div class="imgph">
+                      <svg><use href="#i-image"/></svg>
+                      <span>封面图</span>
+                    </div>
+
+                    <p>下一步补齐空状态与加载态，并同步到移动端。所有新增组件需附使用场景与反例，评审通过后进入主库。</p>
+
+                    <div class="doc-foot">
+                      <span>最后编辑 12 分钟前</span>
+                      <span class="dot-sep">·</span>
+                      <span>3 条评论</span>
+                      <span class="dot-sep">·</span>
+                      <span>2 个引用</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel right" id="rightPanel">
+      <div class="inspector-head">
+        <div class="ins-title" id="selName">画板</div>
+        <button class="mini-btn danger" id="delBtn" title="删除"><svg><use href="#i-trash"/></svg></button>
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">尺寸</div>
+        <div class="field-row">
+          <label class="field"><span>W</span><input id="fWidth" type="number"></label>
+          <label class="field"><span>H</span><input id="fHeight" type="number"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>X</span><input id="fX" type="number"></label>
+          <label class="field"><span>Y</span><input id="fY" type="number"></label>
+        </div>
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">圆角 <em id="radiusVal">6</em></div>
+        <input class="range" id="radiusRange" type="range" min="0" max="24" step="1" value="6">
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">填充</div>
+        <div class="swatches" id="fillSwatches"></div>
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">文字</div>
+        <div class="field-row">
+          <label class="field"><span>字号</span><input id="fFont" type="number" min="8" max="72"></label>
+          <label class="field select"><span>字重</span>
+            <select id="fWeight">
+              <option value="400">常规</option>
+              <option value="500">中等</option>
+              <option value="600">半粗</option>
+              <option value="700">粗体</option>
+            </select>
+          </label>
+        </div>
+        <div class="swatches text-swatches" id="textSwatches"></div>
+      </div>
+
+      <div class="ins-section">
+        <div class="ins-label">不透明度 <em id="opacityVal">100%</em></div>
+        <input class="range" id="opacityRange" type="range" min="10" max="100" step="1" value="100">
+      </div>
+
+      <div class="ins-foot">
+        <span id="selPath">画板 / 笔记界面</span>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
