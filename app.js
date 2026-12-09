@@ -161,8 +161,27 @@ function renderLayers() {
   layerList.innerHTML = $$('.frame', framesEl).map(f => renderNode(f, 0)).join('');
 }
 
+function collapseAllLayers() {
+  $$('.frame', framesEl).forEach(f => {
+    if (layerChildren(f).length) collapsed.add(f.id);
+    const walk = el => layerChildren(el).forEach(c => {
+      if (layerChildren(c).length) collapsed.add(c.id);
+      walk(c);
+    });
+    walk(f);
+  });
+}
+
 function updateLayerHighlight() {
-  $$('.layer-row', layerList).forEach(r => r.classList.toggle('is-on', selected && r.dataset.target === selected.id));
+  const rows = $$('.layer-row', layerList);
+  const hasSelectedRow = !!(selected && rows.some(r => r.dataset.target === selected.id));
+  rows.forEach(r => {
+    const el = document.getElementById(r.dataset.target);
+    const on = hasSelectedRow
+      ? el === selected
+      : !!(el && el !== selected && el.contains(selected));
+    r.classList.toggle('is-on', on);
+  });
   const fr = frameOf(selected);
   $$('.frame-wrap').forEach(w => w.classList.toggle('is-active', w.querySelector('.frame') === fr));
 }
@@ -719,6 +738,7 @@ function duplicateSelected() {
     nf.dataset.id = nf.id;
     nf.dataset.name = (selected.dataset.name || '画板') + ' 副本';
     nf.setAttribute('data-sel', '');
+    collapsed.add(nf.id);
     clone.querySelector('.frame-label span').textContent = nf.dataset.name;
     wrap.after(clone);
     prepareTree();
@@ -1064,6 +1084,8 @@ try {
 renderPrefabs();
 updateFrameLabels();
 fit();
+prepareTree();
+collapseAllLayers();
 renderLayers();
 select($$('.frame')[0]);
 pushHistory();
