@@ -1,0 +1,256 @@
+/**
+ * /api/v1/*：AI 成员（Codex Cloud 会话）的公网接入面。
+ * Bearer 令牌认证（可吊销）；提供收件箱、决定、报告、讨论、交接、状态保存/恢复。
+ */
+import type { Db } from '../db.js'
+import type { App, Ctx } from './http.js'
+import { readBody } from './http.js'
+import type { Engine } from '../engine/engine.js'
+import type { Effects } from '../engine/effects.js'
+import { verifyToken, nowIso } from '../util.js'
+
+export interface AgentApiDeps {
+  db: Db
+  engine: Engine
+  effects: Effects
+  versionBump: (projectId: string) => void
+}
+
+interface AgentCtx { projectId: string; agentId: string; name: string; role: string }
+
+async function authenticate(db: Db, ctx: Ctx): Promise<AgentCtx | null> {
+  const header = ctx.req.headers.authorization
+  if (header == null || !header.startsWith('Bearer ')) return null
+  const token = header.slice(7).trim()
+  if (token.length === 0) return null
+  const rows = await db.query(
+    `SELECT a.id, a.project_id, a.name, a.role, a.token_hash, a.status FROM agents a WHERE a.status = 'active'`)
+  for (const row of rows as Array<Record<string, unknown>>) {
+    if (verifyToken(token, String(row.token_hash))) {
+      return { projectId: String(row.project_id), agentId: String(row.id), name: String(row.name), role: String(row.role) }
+    }
+  }
+  return null
+}
+
+export function registerAgentApi(app: App, deps: AgentApiDeps): void {
+  const { db, engine, effects } = deps
+  const bump = deps.versionBump
+
+  const guard = async (ctx: Ctx): Promise<AgentCtx | null> => {
+    const a = await authenticate(db, ctx)
+    if (a == null) {
+      ctx.json({ error: 'invalid_token', message: '令牌无效或已被吊销' }, 401)
+      return null
+    }
+    await db.query(`UPDATE agents SET last_seen_at = now() WHERE id = $1`, [a.agentId])
+    return a
+  }
+
+  /** 心跳 + 会话生命周期上报。 */
+  app.post('/api/v1/agent/heartbeat', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ session?: 'started' | 'ended' | 'alive' }>(ctx)
+    const session = String(b.session ?? 'alive')
+    if (session === 'started') {
+      await db.query(`UPDATE agents SET session_started_at = now(), session_ended_at = null WHERE id = $1`, [a.agentId])
+      await engine.recordEvent(a.projectId, 'agent.session.started', { agent: a.name })
+    } else if (session === 'ended') {
+      await db.query(`UPDATE agents SET session_ended_at = now() WHERE id = $1`, [a.agentId])
+      await engine.recordEvent(a.projectId, 'agent.session.ended', { agent: a.name })
+    }
+    bump(a.projectId)
+    ctx.json({ ok: true, agent: a.name, role: a.role, at: nowIso() })
+  })
+
+  /** 概览：成员身份、项目规则、历史上下文。 */
+  app.get('/api/v1/agent/overview', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const [proj, members, tickets] = await Promise.all([
+      db.query(`SELECT name, description, settings FROM projects WHERE id = $1`, [a.projectId]),
+      db.query(`SELECT kind, role, display_name FROM members WHERE project_id = $1 AND suspended = false`, [a.projectId]),
+      engine.listTickets(a.projectId),
+    ])
+    const settings = ((proj[0] as Record<string, unknown>).settings ?? {}) as Record<string, unknown>
+    ctx.json({
+      ok: true,
+      project: { name: String((proj[0] as Record<string, unknown>).name), description: String((proj[0] as Record<string, unknown>).description ?? '') },
+      you: { name: a.name, role: a.role },
+      members: (members as Array<Record<string, unknown>>).map(m => ({ kind: String(m.kind), role: String(m.role), name: String(m.display_name) })),
+      settings: { acceptMode: String(settings.acceptMode ?? 'manual'), paused: settings.paused === true },
+      tickets: tickets.map(t => ({
+        id: t.id, title: t.title, ended: t.ended, mine: t.assignments.some(x => x.agentId === a.agentId),
+        stage: engine.stageOf(t),
+      })),
+      discipline: '报告用结构化字段；卡住用 blocked+question；完成用 ready 等待人工验收。',
+    })
+  })
+
+  /** 收件箱（邮箱）：assignment / input / candidate / relay / notice。 */
+  app.get('/api/v1/agent/inbox', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const rows = await db.query(
+      `SELECT id, kind, payload, created_at FROM agent_messages WHERE agent_id = $1 AND read_at IS NULL ORDER BY id LIMIT 50`,
+      [a.agentId])
+    const messages = (rows as Array<Record<string, unknown>>).map(m => ({
+      id: Number(m.id), kind: String(m.kind), payload: m.payload, createdAt: String(m.created_at),
+    }))
+    ctx.json({ ok: true, count: messages.length, messages })
+  })
+
+  /** 标记收件箱消息已读。 */
+  app.post('/api/v1/agent/inbox-read', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ids?: number[] }>(ctx)
+    const ids = Array.isArray(b.ids) ? b.ids.map(Number) : []
+    if (ids.length > 0) {
+      await db.query(`UPDATE agent_messages SET read_at = now() WHERE agent_id = $1 AND id = ANY($2) AND read_at IS NULL`,
+        [a.agentId, ids])
+    } else {
+      await db.query(`UPDATE agent_messages SET read_at = now() WHERE agent_id = $1 AND read_at IS NULL`, [a.agentId])
+    }
+    ctx.json({ ok: true, marked: ids.length })
+  })
+
+  /** 认领派工。 */
+  app.post('/api/v1/agent/ack', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ assignmentId?: string }>(ctx)
+    const r = await engine.assignmentAck(a.projectId, a.agentId, String(b.assignmentId ?? ''))
+    ctx.json(r)
+  })
+
+  /** 输入已读。 */
+  app.post('/api/v1/agent/inputs-read', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ticketId?: string; inputIds?: string[] }>(ctx)
+    const r = await engine.inputsRead(a.projectId, String(b.ticketId ?? ''), Array.isArray(b.inputIds) ? b.inputIds.map(String) : [])
+    ctx.json(r)
+  })
+
+  /** 工单详情（含授权、输入、派工历史）。 */
+  app.get('/api/v1/agent/ticket/:id', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const t = await engine.getTicket(a.projectId, ctx.params.id)
+    if (t == null) return ctx.json({ error: '工单不存在' }, 404)
+    ctx.json({ ok: true, ticket: t })
+  })
+
+  /** 上报报告。 */
+  app.post('/api/v1/agent/report', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ticketId?: string; state?: string; summary?: string; question?: string }>(ctx)
+    const state = String(b.state ?? '')
+    if (!['progress', 'waiting', 'ready', 'blocked', 'failed', 'dropped'].includes(state)) {
+      return ctx.json({ ok: false, error: 'state 必须是 progress|waiting|ready|blocked|failed|dropped' }, 400)
+    }
+    const r = await engine.report(a.projectId, a.agentId, String(b.ticketId ?? ''),
+      state as 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed' | 'dropped',
+      String(b.summary ?? ''), b.question == null ? undefined : String(b.question))
+    await effects.processDue()
+    ctx.json(r)
+  })
+
+  /** 参与讨论（A2A）。 */
+  app.post('/api/v1/agent/message', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ text?: string; thread?: string }>(ctx)
+    const text = String(b.text ?? '').trim()
+    if (text.length === 0) return ctx.json({ ok: false, error: '内容为空' }, 400)
+    const r = await engine.agentMessage(a.projectId, a.agentId, text, typeof b.thread === 'string' && b.thread.length > 0 ? b.thread : undefined)
+    await effects.processDue()
+    ctx.json(r)
+  })
+
+  /** Router 决定（仅 router 角色可用）。 */
+  app.post('/api/v1/agent/decide', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    if (a.role !== 'router') return ctx.json({ ok: false, error: 'decide 只属于 Router（总工）' }, 403)
+    const b = readBody<{ triggerIds?: string[]; triggerId?: string; kind?: string; member?: string; scope?: string; title?: string; reason?: string }>(ctx)
+    const triggerIds = Array.isArray(b.triggerIds) ? b.triggerIds.map(String) : (b.triggerId != null ? [String(b.triggerId)] : [])
+    const kind = String(b.kind ?? 'accept')
+    if (!['accept', 'stop', 'ignore', 'unavailable'].includes(kind)) {
+      return ctx.json({ ok: false, error: 'kind 必须是 accept|stop|ignore|unavailable' }, 400)
+    }
+    const r = await engine.decide(a.projectId, `router:${a.name}`, {
+      triggerIds, kind: kind as 'accept' | 'stop' | 'ignore' | 'unavailable',
+      member: b.member == null ? undefined : String(b.member),
+      scope: b.scope == null ? undefined : String(b.scope),
+      title: b.title == null ? undefined : String(b.title),
+      reason: b.reason == null ? undefined : String(b.reason),
+    })
+    await effects.processDue()
+    ctx.json(r)
+  })
+
+  /** 交回触发。 */
+  app.post('/api/v1/agent/handback', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ticketId?: string; triggerId?: string; reason?: string }>(ctx)
+    const r = await engine.handback(a.projectId, a.agentId, String(b.ticketId ?? ''), String(b.triggerId ?? ''), String(b.reason ?? ''))
+    ctx.json(r)
+  })
+
+  /** 交接工单。 */
+  app.post('/api/v1/agent/transfer', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ticketId?: string; to?: string }>(ctx)
+    const r = await engine.transfer(a.projectId, a.agentId, String(b.ticketId ?? ''), String(b.to ?? ''))
+    await effects.processDue()
+    ctx.json(r)
+  })
+
+  /** 绑定线程（如自己开的 PR）。 */
+  app.post('/api/v1/agent/bind-thread', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ ticketId?: string; thread?: string; own?: boolean; label?: string }>(ctx)
+    const r = await engine.bindThread(a.projectId, String(b.ticketId ?? ''), String(b.thread ?? ''), b.own === true, b.label == null ? undefined : String(b.label))
+    ctx.json(r)
+  })
+
+  /** 会话状态保存（Codex Cloud 会话终止前保存，下次恢复）。 */
+  app.post('/api/v1/agent/state', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ blob?: unknown; note?: string }>(ctx)
+    await db.query(`UPDATE agents SET session_state = $1 WHERE id = $2`,
+      [JSON.stringify({ blob: b.blob ?? null, note: b.note ?? '', savedAt: nowIso() }), a.agentId])
+    ctx.json({ ok: true, savedAt: nowIso() })
+  })
+
+  app.get('/api/v1/agent/state', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const rows = await db.query(`SELECT session_state FROM agents WHERE id = $1`, [a.agentId])
+    const st = (rows[0] as Record<string, unknown>).session_state ?? {}
+    ctx.json({ ok: true, state: st })
+  })
+
+  /** 退出：保存状态并标记会话结束。 */
+  app.post('/api/v1/agent/exit', async ctx => {
+    const a = await guard(ctx)
+    if (a == null) return
+    const b = readBody<{ note?: string }>(ctx)
+    await db.query(`UPDATE agents SET session_ended_at = now() WHERE id = $1`, [a.agentId])
+    await db.query(`INSERT INTO agent_messages (project_id, agent_id, kind, payload) VALUES ($1,$2,'notice',$3)`,
+      [a.projectId, a.agentId, JSON.stringify({ kind: 'exit', note: String(b.note ?? ''), at: nowIso() })])
+    await engine.recordEvent(a.projectId, 'agent.session.ended', { agent: a.name, note: String(b.note ?? '') })
+    bump(a.projectId)
+    ctx.json({ ok: true })
+  })
+
+  // CLI 下载入口也挂在这里由 index.ts 处理静态文件。
+}

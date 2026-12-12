@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>登录 · Super-agent 协作平台</title>
+<link rel="stylesheet" href="/web/shared.css"/>
+</head>
+<body>
+<div class="wrap" style="max-width:420px;margin-top:10vh">
+  <div class="card">
+    <h1><span class="brand">Super<em>-agent</em> 协作平台</span></h1>
+    <div class="sub">多人分布式 Super-agent 项目协作 · Router–Worker 工单引擎 · Codex Cloud 接入</div>
+    <div id="login">
+      <h2>登录</h2>
+      <label>邮箱</label><input id="email" autocomplete="username"/>
+      <label>密码</label><input id="password" type="password" autocomplete="current-password"/>
+      <div style="margin-top:14px"><button class="primary" id="doLogin">登录</button>
+        <button id="toRegister">没有账号？注册</button></div>
+    </div>
+    <div id="register" style="display:none">
+      <h2>注册</h2>
+      <label>名字（项目里显示给成员）</label><input id="rname"/>
+      <label>邮箱</label><input id="remail" autocomplete="username"/>
+      <label>密码（至少 6 位）</label><input id="rpassword" type="password" autocomplete="new-password"/>
+      <div style="margin-top:14px"><button class="primary" id="doRegister">注册</button>
+        <button id="toLogin">返回登录</button></div>
+    </div>
+    <div id="msg" class="msg" style="display:none"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id)
+const say = (text, ok) => { const m = $('msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
+const post = async (url, body) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
+$('toRegister').onclick = () => { $('login').style.display = 'none'; $('register').style.display = 'block' }
+$('toLogin').onclick = () => { $('register').style.display = 'none'; $('login').style.display = 'block' }
+$('doLogin').onclick = async () => {
+  const r = await post('/api/auth/login', { email: $('email').value, password: $('password').value })
+  if (r.ok) location.href = '/home'; else say(r.error ?? '登录失败', false)
+}
+$('doRegister').onclick = async () => {
+  const r = await post('/api/auth/register', { name: $('rname').value, email: $('remail').value, password: $('rpassword').value })
+  if (r.ok) location.href = '/home'; else say(r.error ?? '注册失败', false)
+}
+document.addEventListener('keydown', e => { if (e.key === 'Enter') ($('login').style.display === 'none' ? $('doRegister') : $('doLogin')).click() })
+</script>
+</body>
+</html>

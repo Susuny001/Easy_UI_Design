@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>项目 · Super-agent 协作平台</title>
+<link rel="stylesheet" href="/web/shared.css"/>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <span class="brand">Super<em>-agent</em> 协作平台</span>
+    <span class="spacer"></span>
+    <span id="who" class="chip"></span>
+    <button id="logout">退出登录</button>
+  </div>
+
+  <div class="card">
+    <h2>我的项目</h2>
+    <div class="sub">打开项目进入 Nexus 工作台（画布编排 · 工单 · 团队 · 讨论）</div>
+    <table id="projects"><thead><tr><th>项目</th><th>成员数</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row" style="margin-top:16px">
+      <input id="pname" placeholder="新项目名" style="max-width:240px"/>
+      <button class="primary" id="create">创建项目</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>加入别人的项目</h2>
+    <div class="sub">输入邀请码（项目成员在 Nexus 团队页生成）</div>
+    <div class="row">
+      <input id="code" placeholder="邀请码" style="max-width:240px"/>
+      <button id="join">加入</button>
+    </div>
+  </div>
+  <div id="msg" class="msg" style="display:none"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id)
+const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
+const post = async (u, b) => (await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json()
+const get = async u => (await fetch(u)).json()
+
+async function load() {
+  const me = await get('/api/me')
+  if (me.user == null) { location.href = '/login'; return }
+  $('who').textContent = me.user.name
+  const tb = document.querySelector('#projects tbody')
+  tb.innerHTML = ''
+  for (const p of me.projects) {
+    const tr = document.createElement('tr')
+    const td1 = document.createElement('td')
+    const a = document.createElement('a'); a.href = `/app/${p.id}`; a.textContent = p.name; td1.appendChild(a)
+    const d = document.createElement('div'); d.style.color = 'var(--muted)'; d.style.fontSize = '12px'; d.textContent = p.description; td1.appendChild(d)
+    const td2 = document.createElement('td'); td2.textContent = `${p.memberCount} 名成员`
+    const td3 = document.createElement('td')
+    const ai = document.createElement('a'); ai.href = `/agent/${p.id}`; ai.textContent = '接入我的 AI'; ai.style.marginRight = '10px'
+    const open = document.createElement('a'); open.href = `/app/${p.id}`; open.textContent = '打开工作台'
+    td3.append(ai, open)
+    tr.append(td1, td2, td3); tb.appendChild(tr)
+  }
+}
+$('logout').onclick = async () => { await post('/api/auth/logout', {}); location.href = '/login' }
+$('create').onclick = async () => {
+  const r = await post('/api/projects', { name: $('pname').value })
+  if (r.ok) location.href = `/app/${r.projectId}`; else say(r.error ?? '创建失败', false)
+}
+$('join').onclick = async () => {
+  const r = await post(`/api/invites/${encodeURIComponent($('code').value.trim())}/join`, {})
+  if (r.ok) location.href = `/app/${r.projectId}`; else say(r.error ?? '加入失败', false)
+}
+load()
+</script>
+</body>
+</html>
