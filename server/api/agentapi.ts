@@ -7,7 +7,7 @@ import type { App, Ctx } from './http.js'
 import { readBody } from './http.js'
 import type { Engine } from '../engine/engine.js'
 import type { Effects } from '../engine/effects.js'
-import { verifyToken, nowIso } from '../util.js'
+import { verifyToken, isoOf, nowIso } from '../util.js'
 
 export interface AgentApiDeps {
   db: Db
@@ -96,7 +96,7 @@ export function registerAgentApi(app: App, deps: AgentApiDeps): void {
       `SELECT id, kind, payload, created_at FROM agent_messages WHERE agent_id = $1 AND read_at IS NULL ORDER BY id LIMIT 50`,
       [a.agentId])
     const messages = (rows as Array<Record<string, unknown>>).map(m => ({
-      id: Number(m.id), kind: String(m.kind), payload: m.payload, createdAt: String(m.created_at),
+      id: Number(m.id), kind: String(m.kind), payload: m.payload, createdAt: isoOf(m.created_at),
     }))
     ctx.json({ ok: true, count: messages.length, messages })
   })

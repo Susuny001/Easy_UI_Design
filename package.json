@@ -10,17 +10,19 @@
     "build": "npm run build:server && npm run build:nexus",
     "build:server": "tsc -p tsconfig.json",
     "build:nexus": "vite build",
-    "start": "node dist/server/index.js",
-    "migrate": "node dist/server/migrate.js",
-    "test": "node --test dist/server/test/*.test.js",
+    "start": "node dist/index.js",
+    "migrate": "node dist/migrate.js",
+    "test": "node --test scripts/test-*.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
-    "pg": "^8.13.1"
+    "@neondatabase/serverless": "^1.2.2",
+    "https-proxy-agent": "^9.1.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
-    "@types/pg": "^8.11.10",
+    "@types/ws": "^8.18.2",
     "typescript": "^5.6.3",
     "vite": "^5.4.8"
   }

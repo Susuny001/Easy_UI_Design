@@ -21,7 +21,7 @@ import { registerGithubRoutes } from './api/github.js'
 const here = dirname(fileURLToPath(import.meta.url))
 
 export async function migrate(db: ReturnType<typeof createDb>): Promise<void> {
-  const sql = readFileSync(join(here, '..', 'db', '0001-init.sql'), 'utf8')
+  const sql = readFileSync(join(here, '..', 'db', '0001_init.sql'), 'utf8')
   await db.query(sql)
   console.log('[migrate] schema 就绪（幂等）')
 }
@@ -32,12 +32,18 @@ export async function main(): Promise<void> {
   await migrate(db)
 
   const versionCache = new VersionCache()
-  const afterWrite = (projectId: string): void => { versionCache.bump(projectId) }
+  // 写入后即时处理副作用（Serverless 适配）：engine 提交 → effects 立即跑到期项
+  let runEffectsNow: (projectId: string) => void = () => {}
+  const afterWrite = (projectId: string): void => {
+    versionCache.bump(projectId)
+    runEffectsNow(projectId)
+  }
 
   const engine = new Engine(db, cfg, { afterWrite })
   const effects = new Effects(db, engine, afterWrite)
   const watchdog = new Watchdog(db, cfg, engine, afterWrite)
   const stateView = new StateView(db, engine)
+  runEffectsNow = (projectId: string) => { void effects.processDue().catch(err => console.error('[effects]', (err as Error).message)); void projectId }
 
   const app = new App()
   const baseUrl = cfg.baseUrl

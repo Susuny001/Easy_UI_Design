@@ -3,10 +3,10 @@
  * 命令在一个事务内改变聚合；副作用通过 Effects 队列在提交后执行。
  * 所有状态持久化在 Neon，进程重启后由 recovery() 恢复。
  */
-import type { Db } from '../db.js'
+import type { Db, Tx } from '../db.js'
 import type { Config } from '../config.js'
 import { ticketStage, type AssignmentRecord, type TicketRow, type ThreadRow, type ThreadState } from './types.js'
-import { hashId, nowIso, ticketId as mkTicketId, triggerId as mkTriggerId, shortId } from '../util.js'
+import { hashId, isoOf, nowIso, ticketId as mkTicketId, triggerId as mkTriggerId, shortId } from '../util.js'
 
 export interface Incoming {
   source: string
@@ -37,7 +37,7 @@ export interface EngineEvents {
 export class Engine {
   constructor(private db: Db, private cfg: Config, private events: EngineEvents) {}
 
-  private async bump(tx: Db['pool'] extends never ? never : import('pg').PoolClient, projectId: string): Promise<void> {
+  private async bump(tx: Db['pool'] extends never ? never : Tx, projectId: string): Promise<void> {
     await tx.query('UPDATE projects SET version = version + 1 WHERE id = $1', [projectId])
   }
 
@@ -539,14 +539,14 @@ export class Engine {
 
   // ─── 内部工具 ───
 
-  private async queueForEval(tx: import('pg').PoolClient, projectId: string, threadKey: string, triggerId: string): Promise<void> {
+  private async queueForEval(tx: Tx, projectId: string, threadKey: string, triggerId: string): Promise<void> {
     const th = await this.loadThread(tx, projectId, threadKey)
     if (th == null) return
     th.state.queued = [...new Set([...th.state.queued, triggerId])]
     await tx.query('UPDATE threads SET state = $1 WHERE project_id = $2 AND key = $3', [JSON.stringify(th.state), projectId, threadKey])
   }
 
-  private async resumeTicket(tx: import('pg').PoolClient, t: TicketRow, triggerId: string): Promise<void> {
+  private async resumeTicket(tx: Tx, t: TicketRow, triggerId: string): Promise<void> {
     t.ended = null
     t.updated_at = nowIso()
     t.inputs.push({ id: shortId('in'), triggerId, text: '恢复消息', person: true, deliveredAt: nowIso() })
@@ -561,7 +561,7 @@ export class Engine {
     }
   }
 
-  private async pickMember(tx: import('pg').PoolClient, projectId: string, preferred: string | null): Promise<string | null> {
+  private async pickMember(tx: Tx, projectId: string, preferred: string | null): Promise<string | null> {
     if (preferred != null) {
       const rows = await tx.query(
         `SELECT m.display_name FROM members m LEFT JOIN agents a ON a.member_id = m.id
@@ -587,7 +587,7 @@ export class Engine {
     return [...load.entries()].sort((x, y) => x[1] - y[1])[0]?.[0] ?? null
   }
 
-  private async queueReply(tx: import('pg').PoolClient, projectId: string, ticketId: string | null,
+  private async queueReply(tx: Tx, projectId: string, ticketId: string | null,
     kind: 'acknowledgement' | 'answer' | 'result' | 'attention', thread: string, text: string): Promise<void> {
     const id = 'o-' + hashId(projectId, ticketId ?? 'none', kind, text, Date.now().toString()).slice(0, 16)
     await tx.query(
@@ -597,7 +597,7 @@ export class Engine {
     await this.enqueueEffect(tx, projectId, 'reply', `o:${id}`, { outboxId: id })
   }
 
-  private async noticeWorkers(tx: import('pg').PoolClient, projectId: string, ticketId: string, text: string): Promise<void> {
+  private async noticeWorkers(tx: Tx, projectId: string, ticketId: string, text: string): Promise<void> {
     const t = await this.loadTicket(tx, projectId, ticketId)
     if (t == null) return
     for (const a of t.assignments) {
@@ -608,21 +608,21 @@ export class Engine {
     }
   }
 
-  private async enqueueEffect(tx: import('pg').PoolClient, projectId: string, kind: string, key: string, payload: Record<string, unknown>): Promise<void> {
+  private async enqueueEffect(tx: Tx, projectId: string, kind: string, key: string, payload: Record<string, unknown>): Promise<void> {
     await tx.query(
       `INSERT INTO effects (project_id, kind, key, payload) VALUES ($1,$2,$3,$4)
        ON CONFLICT (project_id, kind, key) DO UPDATE SET payload = EXCLUDED.payload, due_at = now()`,
       [projectId, kind, key, JSON.stringify(payload)])
   }
 
-  private async loadThread(tx: import('pg').PoolClient, projectId: string, key: string): Promise<ThreadRow | null> {
+  private async loadThread(tx: Tx, projectId: string, key: string): Promise<ThreadRow | null> {
     const rows = await tx.query(
       `SELECT project_id, key, ref_source, ref_id, label, created_at, last_at, state, meta FROM threads WHERE project_id = $1 AND key = $2`,
       [projectId, key])
     return rows.rows.length > 0 ? this.parseThread(rows.rows[0]) : null
   }
 
-  private async loadThreadByTrigger(tx: import('pg').PoolClient, projectId: string, triggerId: string): Promise<ThreadRow | null> {
+  private async loadThreadByTrigger(tx: Tx, projectId: string, triggerId: string): Promise<ThreadRow | null> {
     const rows = await tx.query(
       `SELECT t.* FROM threads t WHERE t.project_id = $1 AND t.key = (SELECT thread_key FROM triggers WHERE id = $2)`,
       [projectId, triggerId])
@@ -633,21 +633,21 @@ export class Engine {
     const state = (r.state ?? {}) as ThreadState
     return {
       project_id: String(r.project_id), key: String(r.key), ref_source: String(r.ref_source),
-      ref_id: String(r.ref_id), label: String(r.label ?? ''), created_at: String(r.created_at),
-      last_at: r.last_at == null ? null : String(r.last_at),
+      ref_id: String(r.ref_id), label: String(r.label ?? ''), created_at: isoOf(r.created_at),
+      last_at: r.last_at == null ? null : isoOf(r.last_at),
       state: { subscriptions: state.subscriptions ?? [], queued: state.queued ?? [], evaluating: state.evaluating ?? null, expired: state.expired ?? 0 },
       meta: (r.meta ?? {}) as Record<string, unknown>,
     }
   }
 
-  private async loadTicket(tx: import('pg').PoolClient, projectId: string, id: string): Promise<TicketRow | null> {
+  private async loadTicket(tx: Tx, projectId: string, id: string): Promise<TicketRow | null> {
     const rows = await tx.query(
       `SELECT id, project_id, title, created_at, updated_at, ended, mandate, channels, follows, inputs, assignments, delivery, latest_report
        FROM tickets WHERE project_id = $1 AND id = $2`, [projectId, id])
     return rows.rows.length > 0 ? this.parseTicket(rows.rows[0]) : null
   }
 
-  private async loadTickets(tx: import('pg').PoolClient, projectId: string, ids: string[]): Promise<TicketRow[]> {
+  private async loadTickets(tx: Tx, projectId: string, ids: string[]): Promise<TicketRow[]> {
     if (ids.length === 0) return []
     const rows = await tx.query(
       `SELECT id, project_id, title, created_at, updated_at, ended, mandate, channels, follows, inputs, assignments, delivery, latest_report
@@ -658,7 +658,7 @@ export class Engine {
   parseTicket(r: Record<string, unknown>): TicketRow {
     return {
       id: String(r.id), project_id: String(r.project_id), title: String(r.title),
-      created_at: String(r.created_at), updated_at: String(r.updated_at),
+      created_at: isoOf(r.created_at), updated_at: isoOf(r.updated_at),
       ended: (r.ended ?? null) as TicketRow['ended'],
       mandate: (r.mandate ?? {}) as TicketRow['mandate'],
       channels: (r.channels ?? []) as TicketRow['channels'],
@@ -670,13 +670,17 @@ export class Engine {
     }
   }
 
-  private async saveTicket(tx: import('pg').PoolClient, t: TicketRow): Promise<void> {
+  private async saveTicket(tx: Tx, t: TicketRow): Promise<void> {
     await tx.query(
       `UPDATE tickets SET title=$1, updated_at=$2, ended=$3, mandate=$4, channels=$5, follows=$6, inputs=$7, assignments=$8, delivery=$9, latest_report=$10
        WHERE id = $11`,
-      [t.title, t.updated_at, JSON.stringify(t.ended), JSON.stringify(t.mandate), JSON.stringify(t.channels),
+      [t.title, t.updated_at,
+       t.ended == null ? null : JSON.stringify(t.ended),
+       JSON.stringify(t.mandate), JSON.stringify(t.channels),
        JSON.stringify(t.follows), JSON.stringify(t.inputs), JSON.stringify(t.assignments),
-       JSON.stringify(t.delivery), JSON.stringify(t.latest_report), t.id])
+       t.delivery == null ? null : JSON.stringify(t.delivery),
+       t.latest_report == null ? null : JSON.stringify(t.latest_report),
+       t.id])
   }
 
   private async mutateTicket(projectId: string, ticketId: string,
@@ -722,7 +726,7 @@ export class Engine {
     await this.db.tx(async tx => { await this.ensureThreadTx(tx, projectId, key, ref, label) })
   }
 
-  private async ensureThreadTx(tx: import('pg').PoolClient, projectId: string, key: string,
+  private async ensureThreadTx(tx: Tx, projectId: string, key: string,
     ref: { source: string; id: string }, label?: string): Promise<void> {
     await tx.query(
       `INSERT INTO threads (project_id, key, ref_source, ref_id, label, state) VALUES ($1,$2,$3,$4,$5,$6)

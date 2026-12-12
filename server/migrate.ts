@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 async function main(): Promise<void> {
   const cfg = loadConfig()
   const db = createDb(cfg.databaseUrl)
-  const sql = readFileSync(join(here, '..', 'db', '0001-init.sql'), 'utf8')
+  const sql = readFileSync(join(here, '..', 'db', '0001_init.sql'), 'utf8')
   await db.query(sql)
   console.log('[migrate] 完成（幂等，可重复执行）')
   await db.pool.end()

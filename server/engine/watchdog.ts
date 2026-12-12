@@ -8,7 +8,7 @@
 import type { Db } from '../db.js'
 import type { Config } from '../config.js'
 import type { Engine } from './engine.js'
-import { nowIso } from '../util.js'
+import { isoOf, nowIso } from '../util.js'
 
 export interface HealthItem {
   code: string
@@ -141,6 +141,6 @@ export class Watchdog {
   async recentEvents(projectId: string, limit = 60): Promise<Array<{ id: number; kind: string; payload: Record<string, unknown>; at: string }>> {
     const rows = await this.db.query(
       `SELECT id, kind, payload, at FROM events WHERE project_id = $1 ORDER BY id DESC LIMIT $2`, [projectId, limit])
-    return rows.map(r => ({ id: Number(r.id), kind: String(r.kind), payload: (r.payload ?? {}) as Record<string, unknown>, at: nowIso() }))
+    return rows.map(r => ({ id: Number(r.id), kind: String(r.kind), payload: (r.payload ?? {}) as Record<string, unknown>, at: isoOf(r.at) }))
   }
 }

@@ -29,7 +29,7 @@ const VERSION = '1.0.0'
 
 function env(name, fallback) { const v = process.env[name]; return v != null && v.length > 0 ? v : fallback }
 const BASE = env('SUPERNET_URL', env('SUPERNET_BASE', ''))
-const TOKEN = env('SUPERNET_TOKEN', env('SUPERNET_KEY', '')
+const TOKEN = env('SUPERNET_TOKEN', env('SUPERNET_KEY', ''))
 
 if (BASE.length === 0 || TOKEN.length === 0) {
   console.error('请先设置环境变量：\n  export SUPERNET_URL=https://<平台域名>/api/v1\n  export SUPERNET_TOKEN=<接入令牌>')

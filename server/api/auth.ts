@@ -3,7 +3,7 @@ import type { Db } from '../db.js'
 import type { App, Ctx } from './http.js'
 import { readBody } from './http.js'
 import {
-  hashPassword, hashToken, inviteCode, newSessionToken, newToken, nowIso, shortId,
+  hashPassword, hashToken, inviteCode, isoOf, newSessionToken, newToken, nowIso, randomUUID,
   slugify, verifyPassword, verifyToken,
 } from '../util.js'
 
@@ -182,16 +182,17 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
     if (name.length < 1) return ctx.json({ error: '请给 AI 成员起名' }, 400)
     const role = ['router', 'worker', 'observer'].includes(String(b.role ?? '')) ? String(b.role) : 'worker'
     const token = newToken()
-    const agentId = shortId('ag')
+    const agentId = randomUUID()
     await db.tx(async tx => {
       const memberRows = await tx.query(
-        `INSERT INTO members (project_id, kind, agent_id, role, display_name) VALUES ($1,'agent',$2,$3,$4) RETURNING id`,
-        [pid, agentId, role, name])
+        `INSERT INTO members (project_id, kind, role, display_name) VALUES ($1,'agent',$2,$3) RETURNING id`,
+        [pid, role, name])
       const mid = String((memberRows.rows[0] as Record<string, unknown>).id)
       await tx.query(
         `INSERT INTO agents (id, project_id, member_id, name, role, token_hash, token_hint, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [agentId, pid, mid, name, role, hashToken(token), token.slice(-4), u.id])
+      await tx.query(`UPDATE members SET agent_id = $1 WHERE id = $2`, [agentId, mid])
       await tx.query(`INSERT INTO events (project_id, kind, payload) VALUES ($1,$2,$3)`,
         [pid, 'agent.joined', JSON.stringify({ name, role })])
       await tx.query(`UPDATE projects SET version = version + 1 WHERE id = $1`, [pid])
@@ -219,9 +220,9 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
        FROM agents a WHERE a.project_id = $1 ORDER BY a.created_at`, [ctx.params.id])
     const list = (rows as Array<Record<string, unknown>>).map(a => ({
       id: String(a.id), name: String(a.name), role: String(a.role), status: String(a.status),
-      tokenHint: String(a.token_hint), lastSeenAt: a.last_seen_at == null ? null : String(a.last_seen_at),
-      sessionStartedAt: a.session_started_at == null ? null : String(a.session_started_at),
-      sessionEndedAt: a.session_ended_at == null ? null : String(a.session_ended_at),
+      tokenHint: String(a.token_hint), lastSeenAt: a.last_seen_at == null ? null : isoOf(a.last_seen_at),
+      sessionStartedAt: a.session_started_at == null ? null : isoOf(a.session_started_at),
+      sessionEndedAt: a.session_ended_at == null ? null : isoOf(a.session_ended_at),
       hasPublicKey: a.public_key != null,
     }))
     ctx.json({ agents: list })
@@ -235,6 +236,29 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
     ctx.json({ members: (rows as Array<Record<string, unknown>>).map(m => ({
       kind: String(m.kind), role: String(m.role), name: String(m.display_name), suspended: m.suspended === true,
     })) })
+  })
+
+  /** 领域事件（运行监控/通信记录）。 */
+  app.get('/api/projects/:id/events', async ctx => {
+    const u = await userFor(db, ctx.cookies[COOKIE])
+    if (u == null) return ctx.json({ error: '请先登录' }, 401)
+    const limit = Math.min(Number(ctx.query.get('limit') ?? 100), 500)
+    const rows = await db.query(
+      `SELECT id, kind, payload, at FROM events WHERE project_id = $1 ORDER BY id DESC LIMIT $2`,
+      [ctx.params.id, limit])
+    ctx.json({ events: (rows as Array<Record<string, unknown>>).map(e => ({
+      id: Number(e.id), kind: String(e.kind), payload: e.payload, at: String(e.at),
+    })) })
+  })
+
+  /** 项目工单（API 视图）。 */
+  app.get('/api/projects/:id/tickets', async ctx => {
+    const u = await userFor(db, ctx.cookies[COOKIE])
+    if (u == null) return ctx.json({ error: '请先登录' }, 401)
+    const rows = await db.query(
+      `SELECT id, title, created_at, updated_at, ended, latest_report, assignments FROM tickets
+       WHERE project_id = $1 ORDER BY created_at DESC LIMIT 100`, [ctx.params.id])
+    ctx.json({ tickets: rows })
   })
 
   void me

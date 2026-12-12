@@ -1,5 +1,7 @@
 /** 工具：确定性 id、令牌、哈希、时间。 */
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+
+export { randomUUID }
 
 export function hashId(...parts: string[]): string {
   return createHash('sha256').update(parts.join('\u0000')).digest('hex')
@@ -42,6 +44,13 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 export function nowIso(): string {
   return new Date().toISOString()
+}
+
+/** 把 PG 行里的 timestamptz（Date 对象）统一成 ISO 字符串，避免回写/序列化炸时区。 */
+export function isoOf(v: unknown): string {
+  if (v instanceof Date) return v.toISOString()
+  const s = String(v ?? '')
+  return /^[0-9]{4}-/.test(s) ? s : new Date(s).toISOString()
 }
 
 export function slugify(name: string): string {

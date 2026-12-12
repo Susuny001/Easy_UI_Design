@@ -5,7 +5,7 @@
  */
 import type { Db } from '../db.js'
 import type { Engine } from './engine.js'
-import { hashId } from '../util.js'
+import { hashId, isoOf } from '../util.js'
 
 export class VersionCache {
   private versions = new Map<string, number>()
@@ -39,7 +39,7 @@ export class StateView {
       const ag = agentRows.find(a => String(a.name) === name)
       if (ag == null) return false
       if (String(ag.status) !== 'active') return false
-      const seen = ag.last_seen_at == null ? 0 : Date.now() - new Date(String(ag.last_seen_at)).getTime()
+      const seen = ag.last_seen_at == null ? 0 : Date.now() - new Date(isoOf(ag.last_seen_at)).getTime()
       return seen < 10 * 60_000
     }
     const teamName = 'main'
@@ -62,7 +62,7 @@ export class StateView {
     const activity = (events as Array<Record<string, unknown>>).slice().reverse().map(e => {
       const p = (e.payload ?? {}) as Record<string, unknown>
       return {
-        ts: new Date(String(e.at)).getTime(),
+        ts: new Date(isoOf(e.at)).getTime(),
         dir: String(e.kind).startsWith('trigger.') ? 'in' : 'out',
         team: teamName,
         peer: String(p.actor ?? p.member ?? p.ticketId ?? 'platform'),
@@ -72,7 +72,7 @@ export class StateView {
     const tasks = (dispatches as Array<Record<string, unknown>>).map(d => ({
       taskId: `dm-${String(d.id)}`,
       team: String(d.agent),
-      startedAt: new Date(String(d.created_at)).getTime(),
+      startedAt: new Date(isoOf(d.created_at)).getTime(),
       status: d.read_at == null ? 'pending' : 'done',
       brief: `${String(d.kind)} → ${String(d.agent)}`,
       direction: 'outbound',
@@ -139,7 +139,7 @@ export class StateView {
         .map(t => ({
           id: String(t.id),
           actor: { source: String(t.source), id: String(t.actor_id) },
-          at: String(t.at),
+          at: isoOf(t.at),
           text: String(t.text),
           disposition: { person: t.person === true },
         }))
@@ -147,7 +147,7 @@ export class StateView {
         .filter(d => String(d.thread_key) === thKey)
         .slice(0, 8)
         .map(d => ({
-          id: String(d.id), kind: String(d.kind), at: String(d.at),
+          id: String(d.id), kind: String(d.kind), at: isoOf(d.at),
           ticketId: d.ticket_id == null ? undefined : String(d.ticket_id),
           triggerIds: (d.trigger_ids ?? []) as string[],
           reason: d.reason ?? undefined,
@@ -155,8 +155,8 @@ export class StateView {
       return {
         key: thKey,
         ref: { source: String(th.ref_source), id: String(th.ref_id) },
-        createdAt: String(th.created_at),
-        lastAt: th.last_at == null ? null : String(th.last_at),
+        createdAt: isoOf(th.created_at),
+        lastAt: th.last_at == null ? null : isoOf(th.last_at),
         evaluating: state.evaluating == null ? null : { id: state.evaluating.id, deadline: state.evaluating.deadline },
         triggers: thTriggers,
         decisions: thDecisions,

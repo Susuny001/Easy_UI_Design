@@ -8,38 +8,39 @@ import type { Engine } from './engine.js'
 import { nowIso } from '../util.js'
 
 export class Effects {
-  private busy = false
+  private chain: Promise<number> = Promise.resolve(0)
+
   constructor(private db: Db, private engine: Engine, private bumpLocal: (projectId: string) => void) {}
 
-  /** 处理到期副作用；返回处理的行数。 */
+  /** 处理到期副作用；串行化：并发调用依序各跑一轮，返回各自处理的行数。 */
   async processDue(limit = 50): Promise<number> {
-    if (this.busy) return 0
-    this.busy = true
-    try {
-      const due = await this.db.query<{ id: number; project_id: string; kind: string; key: string; payload: Record<string, unknown>; attempts: number }>(
-        `SELECT id, project_id, kind, key, payload, attempts FROM effects
-         WHERE state = 'waiting' AND due_at <= now() ORDER BY id LIMIT $1`, [limit])
-      let done = 0
-      for (const row of due) {
-        try {
-          const ok = await this.run(row)
-          if (ok) {
-            await this.db.query(`UPDATE effects SET state = 'done' WHERE id = $1`, [row.id])
-            done++
-          }
-        } catch (err) {
-          const attempts = row.attempts + 1
-          const backoff = Math.min(60_000 * 2 ** Math.min(attempts, 6), 3_600_000)
-          await this.db.query(
-            `UPDATE effects SET attempts = $1, last_error = $2, due_at = now() + ($3 || ' milliseconds')::interval WHERE id = $4`,
-            [attempts, String((err as Error).message).slice(0, 300), String(backoff), row.id])
-          console.error(`[effects] ${row.kind}/${row.key} 失败（第 ${attempts} 次）：${(err as Error).message}`)
+    const run = this.chain.catch(() => 0).then(() => this.runOnce(limit))
+    this.chain = run.catch(() => 0)
+    return run
+  }
+
+  private async runOnce(limit: number): Promise<number> {
+    const due = await this.db.query<{ id: number; project_id: string; kind: string; key: string; payload: Record<string, unknown>; attempts: number }>(
+      `SELECT id, project_id, kind, key, payload, attempts FROM effects
+       WHERE state = 'waiting' AND due_at <= now() ORDER BY id LIMIT $1`, [limit])
+    let done = 0
+    for (const row of due) {
+      try {
+        const ok = await this.run(row)
+        if (ok) {
+          await this.db.query(`UPDATE effects SET state = 'done' WHERE id = $1`, [row.id])
+          done++
         }
+      } catch (err) {
+        const attempts = row.attempts + 1
+        const backoff = Math.min(60_000 * 2 ** Math.min(attempts, 6), 3_600_000)
+        await this.db.query(
+          `UPDATE effects SET attempts = $1, last_error = $2, due_at = now() + ($3 || ' milliseconds')::interval WHERE id = $4`,
+          [attempts, String((err as Error).message).slice(0, 300), String(backoff), row.id])
+        console.error(`[effects] ${row.kind}/${row.key} 失败（第 ${attempts} 次）：${(err as Error).message}`)
       }
-      return done
-    } finally {
-      this.busy = false
     }
+    return done
   }
 
   private async run(row: { id: number; project_id: string; kind: string; key: string; payload: Record<string, unknown> }): Promise<boolean> {

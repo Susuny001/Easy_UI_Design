@@ -206,12 +206,13 @@ CREATE TABLE IF NOT EXISTS github_hooks (
 );
 
 CREATE TABLE IF NOT EXISTS github_events (
-  delivery_id text PRIMARY KEY,
+  delivery_id text NOT NULL,
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   event text NOT NULL,
   payload jsonb NOT NULL,
   received_at timestamptz NOT NULL DEFAULT now(),
-  processed boolean NOT NULL DEFAULT false
+  processed boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (project_id, delivery_id)
 );
 
 -- 键值区（画布布局等）
