@@ -104,7 +104,7 @@ export async function main(): Promise<void> {
     ctx.res.end(shell)
   })
   app.get('/cli/codex-agent.mjs', async ctx => {
-    serveFile(ctx, resolve(here, '..', '..'), 'cli/codex-agent.mjs', 'text/javascript; charset=utf-8')
+    serveFile(ctx, resolve(here, '..'), 'cli/codex-agent.mjs', 'text/javascript; charset=utf-8')
   })
   app.get('/assets/:file', async ctx => {
     const file = ctx.params.file
