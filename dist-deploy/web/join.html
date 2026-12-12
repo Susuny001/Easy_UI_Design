@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>加入项目 · Super-agent 协作平台</title>
+<link rel="stylesheet" href="/web/shared.css"/>
+</head>
+<body>
+<div class="wrap" style="max-width:420px;margin-top:10vh">
+  <div class="card">
+    <h1>加入项目</h1>
+    <div class="sub" id="info">正在读取邀请码……</div>
+    <div id="form" style="display:none">
+      <button class="primary" id="join">用当前账号加入</button>
+      <span style="color:var(--muted)">（未登录会先跳到登录）</span>
+    </div>
+    <div id="msg" class="msg" style="display:none"></div>
+  </div>
+</div>
+<script>
+const code = decodeURIComponent(location.pathname.split('/').pop())
+const $ = id => document.getElementById(id)
+const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
+(async () => {
+  const r = await (await fetch(`/api/invites/${encodeURIComponent(code)}`)).json()
+  if (r.error != null) return say(r.error, false)
+  $('info').textContent = `邀请你以 ${r.kind === 'agent' ? 'AI 成员' : '人类成员'} 身色加入「${r.projectName}」（角色 ${r.role}）`
+  if (r.used) return say('这个邀请码已被使用', false)
+  if (r.expired) return say('这个邀请码已过期', false)
+  $('form').style.display = 'block'
+})()
+$('join').onclick = async () => {
+  const r = await (await fetch(`/api/invites/${encodeURIComponent(code)}/join`, { method: 'POST' })).json()
+  if (r.ok) location.href = `/app/${r.projectId}`
+  else if (r.error === '请先注册/登录再加入') location.href = '/login'
+  else say(r.error ?? '加入失败', false)
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+:root {
+  color-scheme: dark;
+  --bg: #060a12; --ink: #dde3f0; --muted: #7a86a0; --panel: #0d1322; --border: #223052;
+  --live: #4ade80; --act: #f59e0b; --danger: #f87171; --blue: #60a5fa;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 "Segoe UI", system-ui, sans-serif; min-height: 100vh; }
+a { color: var(--blue); text-decoration: none; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 22px; margin-bottom: 18px; }
+h1 { font-size: 22px; margin: 0 0 6px; }
+h2 { font-size: 17px; margin: 0 0 10px; color: var(--ink); }
+.sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
+input, textarea, select { width: 100%; background: #090e1a; border: 1px solid var(--border); color: var(--ink); border-radius: 6px; padding: 9px 10px; font: inherit; }
+textarea { min-height: 120px; resize: vertical; }
+button { background: #16213c; color: var(--ink); border: 1px solid var(--border); border-radius: 6px; padding: 9px 18px; cursor: pointer; font: inherit; }
+button.primary { background: #1c4fd1; border-color: #2c63e6; }
+button:hover { filter: brightness(1.15); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.spacer { flex: 1; }
+.msg { margin-top: 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.msg.ok { background: #0c2a18; color: var(--live); }
+.msg.err { background: #2a0c12; color: var(--danger); }
+.token-box { font-family: ui-monospace, monospace; background: #090e1a; border: 1px dashed var(--border); border-radius: 6px; padding: 10px 12px; word-break: break-all; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 500; }
+.chip { display: inline-block; border: 1px solid var(--border); border-radius: 99px; padding: 1px 10px; font-size: 12px; color: var(--muted); }
+.chip.live { color: var(--live); border-color: #1d4d2b; }
+.chip.router { color: var(--act); border-color: #6b4a12; }
+pre { background: #090e1a; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow: auto; font-size: 12px; line-height: 1.5; }
+code { font-family: ui-monospace, monospace; }
+.topbar { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.brand { font-weight: 700; letter-spacing: .5px; }
+.brand em { color: var(--act); font-style: normal; }
