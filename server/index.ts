@@ -29,7 +29,6 @@ export async function migrate(db: ReturnType<typeof createDb>): Promise<void> {
 export async function main(): Promise<void> {
   const cfg = loadConfig()
   const db = createDb(cfg.databaseUrl)
-  await migrate(db)
 
   const versionCache = new VersionCache()
   // 写入后即时处理副作用（Serverless 适配）：engine 提交 → effects 立即跑到期项
@@ -121,6 +120,12 @@ export async function main(): Promise<void> {
   })
   app.get('/healthz', async ctx => ctx.json({ ok: true }))
 
+  // ─── 先绑端口（健康检查立即可用），再后台引导（迁移/恢复/巡检） ───
+  app.listen(cfg.port, '0.0.0.0')
+  console.log(`[boot] HTTP 已监听 ${cfg.port}，开始后台引导（迁移/恢复/巡检）`)
+
+  await migrate(db)
+
   // ─── 启动恢复 + 周期巡检 ───
   const projects = await db.query(`SELECT id FROM projects`)
   for (const p of projects as Array<Record<string, unknown>>) {
@@ -153,7 +158,6 @@ export async function main(): Promise<void> {
   passTimer.unref?.()
   await runPass()
 
-  app.listen(cfg.port, '0.0.0.0')
   console.log(`[boot] Super-agent 协作平台已就绪，端口 ${cfg.port}，pass 间隔 ${cfg.passIntervalMs}ms`)
 }
 

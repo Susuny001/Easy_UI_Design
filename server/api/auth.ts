@@ -14,6 +14,14 @@ export interface AuthContext {
 
 const COOKIE = 'st_session'
 
+/** 请求侧基址：优先配置的 BASE_URL，否则从 Host/x-forwarded-host 推导（适配任意部署域名）。 */
+export function requestBaseUrl(ctx: Ctx, configured: string): string {
+  if (configured.length > 0) return configured.replace(/\/$/, '')
+  const host = (ctx.req.headers['x-forwarded-host'] as string | undefined) ?? (ctx.req.headers.host as string | undefined) ?? 'localhost'
+  const proto = ctx.req.headers['x-forwarded-proto'] ?? 'https'
+  return `${proto}://${String(host).split(',')[0].trim()}`
+}
+
 export function currentUser(ctx: Ctx): { id: string; name: string } | null {
   const token = ctx.cookies[COOKIE]
   if (token == null || !token.startsWith('web_')) return null
@@ -130,7 +138,7 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
     const code = inviteCode()
     await db.query(`INSERT INTO invites (project_id, code, kind, role, created_by) VALUES ($1,$2,$3,$4,$5)`,
       [pid, code, kind, role, u.id])
-    ctx.json({ ok: true, code, kind, role, inviteUrl: `${baseUrl}/join/${code}` })
+    ctx.json({ ok: true, code, kind, role, inviteUrl: `${requestBaseUrl(ctx, baseUrl)}/join/${code}` })
   })
 
   app.get('/api/invites/:code', async ctx => {
@@ -197,7 +205,7 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
         [pid, 'agent.joined', JSON.stringify({ name, role })])
       await tx.query(`UPDATE projects SET version = version + 1 WHERE id = $1`, [pid])
     })
-    const prompt = buildAgentPrompt(baseUrl, pid, name, role, token)
+    const prompt = buildAgentPrompt(requestBaseUrl(ctx, baseUrl), pid, name, role, token)
     ctx.json({ ok: true, agentId, name, role, token, prompt })
   })
 
