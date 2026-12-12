@@ -32,7 +32,7 @@
 | 事件日志跨重启完整 | ✓ |
 | Agent CLI 冒烟（status） | ✓ |
 
-## 三、公网部署验证（https://37pbgeew20guhzamzh7.traesite.cn）
+## 三、公网部署验证（https://cowork.traesite.cn）
 
 | 验收项 | 结果 |
 |---|---|

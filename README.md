@@ -16,7 +16,8 @@
 
 ## 部署
 
-- 运行时：Node.js 20 单进程（TRAE 一键部署 FunctionWeb），监听 0.0.0.0:8000。
+- 公网地址：<https://cowork.traesite.cn>（TRAE 一键部署，Node.js 20 单进程，监听 0.0.0.0:8000）。
+- 运行时：Node.js 20 单进程（TRAE FunctionWeb），监听 0.0.0.0:8000。
 - 数据库：Neon PostgreSQL（免费套餐）；高频轮询以内存版本号 + 304 缓解，仅真实变更触碰数据库。
 - 详细文档见 docs/。
 

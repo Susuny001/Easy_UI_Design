@@ -1,5 +1,5 @@
 /** 公网 CLI 冒烟：真实下载 CLI → 用新 AI 成员跑 status/inbox/message/state。 */
-const BASE = 'https://37pbgeew20guhzamzh7.traesite.cn'
+const BASE = 'https://cowork.traesite.cn'
 const email = `cli${Date.now()}@t.dev`
 
 async function api(path, { method = 'GET', body, cookie, token } = {}) {
