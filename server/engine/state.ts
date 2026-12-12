@@ -1,18 +1,11 @@
 /**
  * 状态序列化：把 Neon 中的领域状态渲染成 Nexus 工作台的两个契约
  * （workbench.ts 的 StateBody 与 wb-superagent.ts 的 SaState）。
- * 304 缓存：内存版本号与 projects.version 同步，空闲轮询不触库。
+ * 各实例按 projects.version 判断 304，防止切换实例后状态过期。
  */
 import type { Db } from '../db.js'
 import type { Engine } from './engine.js'
 import { hashId, isoOf } from '../util.js'
-
-export class VersionCache {
-  private versions = new Map<string, number>()
-  get(projectId: string): number | undefined { return this.versions.get(projectId) }
-  set(projectId: string, v: number): void { this.versions.set(projectId, v) }
-  bump(projectId: string): void { this.versions.set(projectId, (this.versions.get(projectId) ?? 0) + 1) }
-}
 
 export class StateView {
   constructor(private db: Db, private engine: Engine) {}
@@ -24,13 +17,11 @@ export class StateView {
 
   /** GET /__dsh_a2a/state 响应体。 */
   async stateBody(projectId: string, userId: string): Promise<Record<string, unknown>> {
-    const [proj, members, agents, tickets, events, outbox, dispatches] = await Promise.all([
-      this.db.query(`SELECT name, slug, description, settings FROM projects WHERE id = $1`, [projectId]),
-      this.db.query(`SELECT id, kind, user_id, agent_id, role, display_name, suspended FROM members WHERE project_id = $1 ORDER BY created_at`, [projectId]),
-      this.db.query(`SELECT id, name, role, status, last_seen_at FROM agents WHERE project_id = $1`, [projectId]),
-      this.engine.listTickets(projectId),
+    const [groups, members, agents, events, dispatches] = await Promise.all([
+      this.db.query(`SELECT value FROM kv WHERE key='groups' AND project_id=$1`, [projectId]),
+      this.db.query(`SELECT id, kind, user_id, agent_id, role, display_name, suspended FROM members WHERE project_id = $1 AND NOT suspended ORDER BY created_at`, [projectId]),
+      this.db.query(`SELECT id, name, role, status, last_seen_at, session_ended_at FROM agents WHERE project_id = $1`, [projectId]),
       this.db.query(`SELECT id, kind, payload, at FROM events WHERE project_id = $1 ORDER BY id DESC LIMIT 40`, [projectId]),
-      this.db.query(`SELECT id, kind, status, created_at, sent_at, text, ticket_id FROM outbox WHERE project_id = $1 ORDER BY created_at DESC LIMIT 30`, [projectId]),
       this.db.query(`SELECT am.id, am.kind, am.created_at, am.read_at, a.name AS agent FROM agent_messages am JOIN agents a ON a.id = am.agent_id WHERE am.project_id = $1 ORDER BY am.id DESC LIMIT 30`, [projectId]),
     ])
     const agentRows = agents as Array<Record<string, unknown>>
@@ -38,8 +29,8 @@ export class StateView {
     const live = (name: string): boolean => {
       const ag = agentRows.find(a => String(a.name) === name)
       if (ag == null) return false
-      if (String(ag.status) !== 'active') return false
-      const seen = ag.last_seen_at == null ? 0 : Date.now() - new Date(isoOf(ag.last_seen_at)).getTime()
+      if (String(ag.status) !== 'active' || ag.session_ended_at != null) return false
+      const seen = ag.last_seen_at == null ? Infinity : Date.now() - new Date(isoOf(ag.last_seen_at)).getTime()
       return seen < 10 * 60_000
     }
     const teamName = 'main'
@@ -95,7 +86,9 @@ export class StateView {
           team: teamName,
           members: canvasMembers,
           superagentTeam: true,
-        }],
+        }, ...((groups[0]?.value ?? []) as Array<{name:string;ids:string[]}>).map(g=>({
+          name:g.name, team:g.name, members:g.ids.map(i=>canvasMembers.find(m=>m.id===i)).filter(Boolean),
+        }))],
         revision: 1,
       },
       peers: [],
@@ -111,17 +104,25 @@ export class StateView {
 
   /** GET /__dsh_a2a/superagent 响应体（SaState）。 */
   async saState(projectId: string): Promise<Record<string, unknown>> {
-    const [projRows, tickets, threads, decisions, triggers, members, agents, healths] = await Promise.all([
+    const [projRows, tickets, threads, decisions, triggers, members, agents, hooks] = await Promise.all([
       this.db.query(`SELECT settings FROM projects WHERE id = $1`, [projectId]),
       this.engine.listTickets(projectId),
-      this.db.query(`SELECT project_id, key, ref_source, ref_id, label, created_at, last_at, state FROM threads WHERE project_id = $1 ORDER BY last_at DESC NULLS LAST LIMIT 30`, [projectId]),
+      this.db.query(`SELECT project_id, key, ref_source, ref_id, label, created_at, last_at, state FROM threads WHERE project_id = $1 AND (
+        key='web:general' OR state->'evaluating'->>'id' IS NOT NULL OR jsonb_array_length(state->'queued')>0 OR
+        key IN (SELECT key FROM threads WHERE project_id=$1 ORDER BY last_at DESC NULLS LAST LIMIT 60)
+      ) ORDER BY last_at DESC NULLS LAST`, [projectId]),
       this.db.query(`SELECT id, thread_key, kind, at, trigger_ids, ticket_id, reason, decided_by FROM decisions WHERE project_id = $1 ORDER BY at DESC LIMIT 60`, [projectId]),
-      this.db.query(`SELECT id, source, actor_id, actor_kind, person, at, thread_key, text FROM triggers WHERE project_id = $1 ORDER BY at DESC LIMIT 120`, [projectId]),
+      this.db.query(`SELECT recent.* FROM threads h CROSS JOIN LATERAL (
+        SELECT id, source, actor_id, person, at, thread_key, text FROM triggers
+        WHERE project_id=h.project_id AND thread_key=h.key ORDER BY at DESC LIMIT CASE WHEN h.key='web:general' THEN 50 ELSE 12 END
+      ) recent WHERE h.project_id=$1 AND (
+        h.key='web:general' OR h.state->'evaluating'->>'id' IS NOT NULL OR jsonb_array_length(h.state->'queued')>0 OR
+        h.key IN (SELECT key FROM threads WHERE project_id=$1 ORDER BY last_at DESC NULLS LAST LIMIT 60)
+      ) ORDER BY recent.at DESC`, [projectId]),
       this.db.query(`SELECT id, kind, role, display_name FROM members WHERE project_id = $1 AND suspended = false`, [projectId]),
-      this.db.query(`SELECT a.id, a.name, a.role, a.status FROM agents a JOIN members m ON m.agent_id = a.id WHERE m.project_id = $1`, [projectId]),
-      this.engine ? this.db.query(`SELECT 1`).then(() => []) : [],
+      this.db.query(`SELECT a.id, a.name, a.role, a.status, a.last_seen_at, a.session_ended_at FROM agents a JOIN members m ON m.agent_id = a.id WHERE m.project_id = $1 AND NOT m.suspended ORDER BY a.created_at`, [projectId]),
+      this.db.query('SELECT repo,events_received,last_event_at FROM github_hooks WHERE project_id=$1',[projectId]),
     ])
-    void healths
     const settings = ((projRows[0] as Record<string, unknown> | undefined)?.settings ?? {}) as Record<string, unknown>
     const memberRows = members as Array<Record<string, unknown>>
     const agentRows = agents as Array<Record<string, unknown>>
@@ -135,7 +136,7 @@ export class StateView {
       const thKey = String(th.key)
       const thTriggers = triggerList
         .filter(t => String(t.thread_key) === thKey)
-        .slice(0, 12).reverse()
+        .reverse()
         .map(t => ({
           id: String(t.id),
           actor: { source: String(t.source), id: String(t.actor_id) },
@@ -158,6 +159,7 @@ export class StateView {
         createdAt: isoOf(th.created_at),
         lastAt: th.last_at == null ? null : isoOf(th.last_at),
         evaluating: state.evaluating == null ? null : { id: state.evaluating.id, deadline: state.evaluating.deadline },
+        queued: state.queued ?? [],
         triggers: thTriggers,
         decisions: thDecisions,
         replies: [],
@@ -178,12 +180,13 @@ export class StateView {
           actor: t.mandate.actor,
         },
         channels: t.channels,
+        latestReport: t.latest_report,
         ended: t.ended ?? undefined,
         attention: last?.question != null ? { question: last.question } : undefined,
         follows: t.follows.map(f => ({ thread: f.thread, closed: f.closed })),
         delivery: t.delivery ?? undefined,
         assignments: t.assignments.map(a => ({
-          id: a.id, state: a.state,
+          id: a.id, state: a.state, member:a.member, interrupted:a.interrupted,
           report: a.report == null ? undefined : { state: a.report.state, summary: a.report.summary, at: a.report.at },
         })),
         inputs: t.inputs.map(i => ({ id: i.id, text: i.text, person: i.person, read: i.readAt != null })),
@@ -192,6 +195,9 @@ export class StateView {
     })
 
     return {
+      github: hooks[0] ?? null,
+      people: memberRows.filter(m => m.kind === 'human').map(m => String(m.display_name)),
+      agents: agentRows.map(a => ({id:a.id,name:a.name,role:a.role,status:a.status,lastSeenAt:a.last_seen_at,sessionEndedAt:a.session_ended_at})),
       settings: {
         router: routerName,
         members: memberRows.filter(m => String(m.role) !== 'human').map(m => String(m.display_name)),

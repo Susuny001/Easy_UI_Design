@@ -32,18 +32,20 @@ export class Watchdog {
   /** 评估超时 → 重排；连续第 3 次 → decision unavailable。 */
   private async expireEvals(projectId: string): Promise<void> {
     const threads = await this.db.query<{ key: string; state: { evaluating: { id: string; deadline: string; triggerIds: string[]; primary: string } | null; queued: string[]; expired: number } }>(
-      `SELECT key, state FROM threads WHERE project_id = $1`, [projectId])
+      `SELECT key, state FROM threads WHERE project_id = $1 AND state->'evaluating'->>'id' IS NOT NULL
+        AND EXISTS (SELECT 1 FROM projects WHERE id=$1 AND settings->>'paused' IS DISTINCT FROM 'true')`, [projectId])
     for (const th of threads) {
       const ev = th.state.evaluating
       if (ev == null || new Date(ev.deadline).getTime() > Date.now()) continue
       await this.db.tx(async tx => {
-        const cur = (await tx.query(`SELECT state FROM threads WHERE project_id = $1 AND key = $2`, [projectId, th.key])).rows[0] as unknown as { state: typeof th.state }
+        const cur = (await tx.query(`SELECT state FROM threads WHERE project_id = $1 AND key = $2 FOR UPDATE`, [projectId, th.key])).rows[0] as unknown as { state: typeof th.state }
         const st = cur.state
         if (st.evaluating?.id !== ev.id) return
+        await tx.query(`UPDATE agent_messages SET read_at=now() WHERE project_id=$1 AND kind='candidate'
+          AND payload->>'evalId'=$2 AND read_at IS NULL`, [projectId,ev.id])
         const expired = (st.expired ?? 0) + 1
         if (expired >= 3) {
           st.evaluating = null
-          st.queued = []
           st.expired = 0
           await tx.query(`INSERT INTO decisions (id, project_id, thread_key, kind, trigger_ids, reason, decided_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
             ['d-' + Math.random().toString(16).slice(2, 10), projectId, th.key, 'unavailable',
@@ -62,27 +64,12 @@ export class Watchdog {
 
   /** 派工卡住重投 + 健康提示。 */
   private async relaunchStaleAssignments(projectId: string): Promise<void> {
-    const tickets = await this.db.query<{ id: string; title: string; assignments: Array<{ id: string; member: string; agentId: string | null; state: string; launches?: number; startedAt?: string; report?: { state: string; at: string } }> }>(
-      `SELECT id, title, assignments FROM tickets WHERE project_id = $1 AND ended IS NULL`, [projectId])
-    for (const t of tickets) {
-      const a = [...t.assignments].reverse().find(x => x.state !== 'ended')
-      if (a == null) continue
-      const startedAt = a.startedAt ?? null
-      const staleFor = startedAt == null ? Infinity : (Date.now() - new Date(startedAt).getTime())
-      if (a.state === 'pending') {
-        // 未被 worker 认领超过 launchTimeout → 重新入队 launch（带退避）
-        const age = Date.now() - (a.startedAt ? 0 : Date.now())
-        void age
-        const launches = a.launches ?? 0
-        if (launches >= 1 && launches < 4) {
-          // 每 pass 重试一次投递（评估退避已在 effects 端）——保守：仅更新到期时间
-          await this.db.query(
-            `UPDATE effects SET due_at = now() WHERE project_id = $1 AND kind = 'launch' AND key IN ($2, 't:' || $3)`,
-            [projectId, `t:${t.id}:${a.id}`, t.id])
-          void staleFor
-        }
-      }
-    }
+    await this.db.query(`UPDATE effects e SET state='waiting', due_at=now(), attempts=0
+      FROM tickets t WHERE e.project_id=$1 AND t.project_id=e.project_id AND t.ended IS NULL
+        AND e.kind='launch' AND e.state='done' AND e.payload->>'ticketId'=t.id
+        AND e.payload->>'assignmentId'=t.assignments->-1->>'id'
+        AND t.assignments->-1->>'state'='pending' AND (t.assignments->-1->>'launches')::int < 4
+        AND t.updated_at < now() - ($2::bigint * interval '1 millisecond')`, [projectId, this.cfg.launchTimeoutMs])
   }
 
   /** 健康条目（面板运行监控）。 */
@@ -91,17 +78,18 @@ export class Watchdog {
     const cfg = this.cfg
     const tickets = await this.db.query<{ id: string; title: string; ended: unknown; assignments: Array<{ member: string; state: string; startedAt?: string; report?: { state: string; at: string } }>; updated_at: string }>(
       `SELECT id, title, ended, assignments, updated_at FROM tickets WHERE project_id = $1 ORDER BY created_at DESC LIMIT 100`, [projectId])
-    const router = await this.db.query(`SELECT a.id, a.name, a.last_seen_at FROM agents a JOIN members m ON m.agent_id = a.id
-      WHERE m.project_id = $1 AND m.role = 'router' AND a.status = 'active'`, [projectId])
+    const router = await this.db.query(`SELECT a.name,a.last_seen_at,a.session_ended_at FROM agents a JOIN projects p ON p.id=a.project_id
+      WHERE a.project_id=$1 AND a.role='router' AND a.status='active'
+      ORDER BY (a.name = p.settings->>'router') DESC NULLS LAST, a.created_at LIMIT 1`, [projectId])
     if (router.length === 0) {
       out.push({ code: 'router-not-loaded', session: '未接入 Router AI 成员' })
     } else {
       const r = router[0] as Record<string, unknown>
-      if (r.last_seen_at == null || Date.now() - new Date(String(r.last_seen_at)).getTime() > 30 * 60_000) {
-        out.push({ code: 'router-not-loaded', session: String(r.name), reason: 'Router 长时间未活动（Codex Cloud 会话需要手动启动）' })
+      if (r.session_ended_at != null || r.last_seen_at == null || Date.now() - new Date(String(r.last_seen_at)).getTime() > 30 * 60_000) {
+        out.push({ code: 'router-not-loaded', session: String(r.name), reason: '总工未连接或已离线，请在对应的 Codex Cloud 环境中启动会话' })
       }
     }
-    const agents = await this.db.query(`SELECT a.id, a.name, a.last_seen_at, a.status FROM agents a JOIN members m ON m.agent_id = a.id WHERE m.project_id = $1`, [projectId])
+    const agents = await this.db.query(`SELECT a.id, a.name, a.last_seen_at, a.status FROM agents a JOIN members m ON m.agent_id = a.id WHERE m.project_id = $1 AND NOT m.suspended`, [projectId])
     for (const ag of agents as Array<Record<string, unknown>>) {
       const seen = ag.last_seen_at == null ? 0 : Date.now() - new Date(String(ag.last_seen_at)).getTime()
       if (String(ag.status) !== 'active' || seen > 24 * 3_600_000) {
@@ -112,6 +100,7 @@ export class Watchdog {
     let oldestQueuedMinutes = 0
     let oldestTitle = ''
     for (const t of tickets) {
+      if (t.ended) continue
       const a = [...t.assignments].reverse().find(x => x.state !== 'ended')
       if (a == null) continue
       if (a.state === 'pending') {
@@ -122,6 +111,7 @@ export class Watchdog {
           out.push({ code: 'tickets-queued', count: queued, minutes: Math.round(ageMin), ticketId: t.id, title: t.title, reason: 'member-absent' })
         }
       } else {
+        if (a.report && ['ready','blocked','failed'].includes(a.report.state)) continue
         const lastReportAt = a.report?.at ?? a.startedAt
         if (lastReportAt != null) {
           const quiet = (Date.now() - new Date(lastReportAt).getTime()) / 60_000

@@ -11,7 +11,7 @@ import { createDb } from './db.js'
 import { Engine } from './engine/engine.js'
 import { Effects } from './engine/effects.js'
 import { Watchdog } from './engine/watchdog.js'
-import { StateView, VersionCache } from './engine/state.js'
+import { StateView } from './engine/state.js'
 import { App } from './api/http.js'
 import { registerAuthRoutes } from './api/auth.js'
 import { registerWorkbenchRoutes } from './api/workbench.js'
@@ -31,26 +31,25 @@ export async function main(): Promise<void> {
   const cfg = loadConfig()
   const db = createDb(cfg.databaseUrl)
 
-  const versionCache = new VersionCache()
   // 写入后即时处理副作用（Serverless 适配）：engine 提交 → effects 立即跑到期项
-  let runEffectsNow: (projectId: string) => void = () => {}
-  const afterWrite = (projectId: string): void => {
-    versionCache.bump(projectId)
-    runEffectsNow(projectId)
+  const afterWrite = (): void => {
+    void effects.processDue().catch(err => console.error('[effects]', (err as Error).message))
   }
 
   const engine = new Engine(db, cfg, { afterWrite })
-  const effects = new Effects(db, engine, afterWrite)
+  const effects = new Effects(db, engine)
   const watchdog = new Watchdog(db, cfg, engine, afterWrite)
   const stateView = new StateView(db, engine)
-  runEffectsNow = (projectId: string) => { void effects.processDue().catch(err => console.error('[effects]', (err as Error).message)); void projectId }
 
   const app = new App()
   const baseUrl = cfg.baseUrl
 
-  registerAuthRoutes(app, { db, baseUrl })
-  registerWorkbenchRoutes(app, { db, engine, stateView, versionCache })
-  registerAgentApi(app, { db, engine, effects, versionBump: afterWrite })
+  registerAuthRoutes(app, { db, baseUrl, resetRouting: id => engine.resetRouting(id), afterWrite: id => {
+    afterWrite()
+    void engine.evaluateDue(id).catch(err => console.error('[eval]', (err as Error).message))
+  } })
+  registerWorkbenchRoutes(app, { db, engine, stateView, watchdog })
+  registerAgentApi(app, { db, engine, effects })
   registerGithubRoutes(app, { db, engine, effects })
   registerAdminRoutes(app, db)
 
@@ -72,30 +71,30 @@ export async function main(): Promise<void> {
   app.get('/join/:code', async ctx => { serveFile(ctx, webRoot, 'join.html', 'text/html; charset=utf-8') })
   app.get('/admin', async ctx => { serveFile(ctx, webRoot, 'admin.html', 'text/html; charset=utf-8') })
   app.get('/agent/:projectId', async ctx => {
-    // 接入我的 AI：注入项目 id；页面自己带会话
-    const html = readFileSync(join(webRoot, 'agent.html'), 'utf8')
-      .replace('__PROJECT_ID__', ctx.params.projectId)
-    ctx.res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-    ctx.res.end(html)
+    serveFile(ctx, webRoot, 'agent.html', 'text/html; charset=utf-8')
   })
   app.get('/app/:projectId', async ctx => {
-    // 工作台 shell：注入会话密钥 + 设置活跃项目
+    // 工作台仅注入项目 ID。会话保留在 HttpOnly Cookie。
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ctx.params.projectId)) {
+      return ctx.json({ error: '无效的项目地址' }, 404)
+    }
+    const login = '/login?next=' + encodeURIComponent(ctx.req.url ?? '/home')
     const token = ctx.cookies['st_session']
     if (token == null || !token.startsWith('web_')) {
-      ctx.res.writeHead(302, { Location: '/login' })
+      ctx.res.writeHead(302, { Location: login })
       ctx.res.end()
       return
     }
     const valid = await db.query(`SELECT user_id FROM login_sessions WHERE id = $1 AND expires_at > now()`, [token])
     if (valid.length === 0) {
-      ctx.res.writeHead(302, { Location: '/login' })
+      ctx.res.writeHead(302, { Location: login })
       ctx.res.end()
       return
     }
-    const member = await db.query(`SELECT 1 FROM members WHERE project_id = $1 AND user_id = $2`,
+    const member = await db.query(`SELECT 1 FROM members WHERE project_id = $1 AND user_id = $2 AND NOT suspended`,
       [ctx.params.projectId, String((valid[0] as Record<string, unknown>).user_id)])
     if (member.length === 0) {
-      ctx.res.writeHead(302, { Location: '/home' })
+      ctx.res.writeHead(302, { Location: '/home?missing=1' })
       ctx.res.end()
       return
     }
@@ -104,7 +103,7 @@ export async function main(): Promise<void> {
     // /app/assets/…（404）导致整页空白 —— 注入前改写为根绝对路径。
     const shell = readFileSync(join(nexusRoot, 'index.html'), 'utf8')
       .replace(/(src|href)="\.\//g, '$1="/')
-      .replace('<head>', `<head><script>window.__DSH_A2A_KEY__=${JSON.stringify(token)};window.__ST_PROJECT__=${JSON.stringify(ctx.params.projectId)};</script>`)
+      .replace('<head>', `<head><script>window.__ST_PROJECT__=${JSON.stringify(ctx.params.projectId)};</script>`)
     ctx.res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
     ctx.res.end(shell)
   })
@@ -136,7 +135,6 @@ export async function main(): Promise<void> {
   const projects = await db.query(`SELECT id FROM projects`)
   for (const p of projects as Array<Record<string, unknown>>) {
     const pid = String(p.id)
-    versionCache.set(pid, await stateView.dbVersion(pid))
     const recovered = await engine.recovery(pid)
     if (recovered > 0) console.log(`[recovery] 项目 ${pid} 恢复了 ${recovered} 个中断派工`)
   }

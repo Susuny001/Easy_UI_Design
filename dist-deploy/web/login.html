@@ -1,49 +1,79 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>登录 · Super-agent 协作平台</title>
-<link rel="stylesheet" href="/web/shared.css"/>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · Superagent</title>
+<link rel="stylesheet" href="/web/shared.css">
+<style>.auth{display:grid;grid-template-columns:1fr 1fr;min-height:100dvh;background:white}
+.auth section{padding:44px 8%;background:radial-gradient(ellipse at 0% 95%,#d7ffef,transparent 53%),linear-gradient(145deg,#f5f6ff,#dfdcff);display:flex;flex-direction:column}
+main,.intro{display:grid;align-content:center;justify-items:center}
+.intro{flex:1;padding:55px 0;text-align:center}
+.intro h1{font-size:clamp(36px,3.8vw,60px);letter-spacing:-2px;line-height:1.25}
+.intro p{font-size:15px;line-height:2;color:#545977;margin:22px 0 42px}
+.map{position:relative;width:min(100%,420px);background-image:radial-gradient(#6664c238 1px,transparent 1px);background-size:16px 16px;padding:15px 0}
+.map>svg{position:absolute;inset:35px 0 auto;width:100%}
+#workers{margin-top:72px;display:flex;justify-content:space-between}
+#router,#workers span{position:relative;display:inline-flex;align-items:center;gap:9px;padding:15px 20px;border-radius:13px;background:white;box-shadow:0 10px 28px #483da817;font-weight:600}
+#router{background:var(--blue);color:white}
+#workers .icon{color:var(--blue)}
+form{width:min(370px,82%);padding:40px 0}
+form h1{font-size:30px}
+form .sub{margin-bottom:32px}form input,form .primary{min-height:46px}
+@media(max-width:890px){.auth{display:block}.intro{display:none}.auth section{padding:28px 9%}main{min-height:65dvh}}</style>
 </head>
 <body>
-<div class="wrap" style="max-width:420px;margin-top:10vh">
-  <div class="card">
-    <h1><span class="brand">Super<em>-agent</em> 协作平台</span></h1>
-    <div class="sub">多人分布式 Super-agent 项目协作 · Router–Worker 工单引擎 · Codex Cloud 接入</div>
-    <div id="login">
-      <h2>登录</h2>
-      <label>邮箱</label><input id="email" autocomplete="username"/>
-      <label>密码</label><input id="password" type="password" autocomplete="current-password"/>
-      <div style="margin-top:14px"><button class="primary" id="doLogin">登录</button>
-        <button id="toRegister">没有账号？注册</button></div>
+<div class="auth">
+  <section>
+    <div id="brand"></div>
+    <div class="intro">
+      <h1>和你的 AI 团队<br>一起交付项目。</h1>
+      <p>你提出需求，总工负责分派，执行者提交成果。<br>随时查看进展，回答问题，验收交付。</p>
+      <div class="map" aria-hidden="true">
+        <svg viewBox="0 0 400 130"><path d="M200 0V45Q200 60 185 60H80Q60 60 60 80V130M200 0V130M200 0V45Q200 60 215 60H320Q340 60 340 80V130" fill="none" stroke="#a29bfa" stroke-width="2"/><circle cx="200" cy="60" r="6" fill="#6556ed"/></svg>
+        <div id="router"></div><div id="workers"></div>
+      </div>
     </div>
-    <div id="register" style="display:none">
-      <h2>注册</h2>
-      <label>名字（项目里显示给成员）</label><input id="rname"/>
-      <label>邮箱</label><input id="remail" autocomplete="username"/>
-      <label>密码（至少 6 位）</label><input id="rpassword" type="password" autocomplete="new-password"/>
-      <div style="margin-top:14px"><button class="primary" id="doRegister">注册</button>
-        <button id="toLogin">返回登录</button></div>
-    </div>
-    <div id="msg" class="msg" style="display:none"></div>
-  </div>
+  </section>
+  <main>
+    <form id="auth">
+      <h1 id="title">欢迎回来</h1><p class="sub" id="hint">登录后继续你的项目</p>
+      <div id="nameField" hidden><label for="name">显示名称</label><input id="name" autocomplete="nickname" placeholder="团队里怎么称呼你"></div>
+      <label for="email">邮箱</label><input id="email" type="email" required autocomplete="username" placeholder="name@example.com">
+      <label for="password">密码</label><input id="password" type="password" required autocomplete="current-password" placeholder="输入密码">
+      <div id="msg" role="alert" hidden></div>
+      <button class="primary wide" id="go">登录</button>
+      <button type="button" class="ghost wide" id="toggle">还没有账号？注册</button>
+    </form>
+  </main>
 </div>
-<script>
-const $ = id => document.getElementById(id)
-const say = (text, ok) => { const m = $('msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
-const post = async (url, body) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
-$('toRegister').onclick = () => { $('login').style.display = 'none'; $('register').style.display = 'block' }
-$('toLogin').onclick = () => { $('register').style.display = 'none'; $('login').style.display = 'block' }
-$('doLogin').onclick = async () => {
-  const r = await post('/api/auth/login', { email: $('email').value, password: $('password').value })
-  if (r.ok) location.href = '/home'; else say(r.error ?? '登录失败', false)
+<script type="module">
+import {$,api,brand,icon,handle,message,localPath} from '/web/ui.js'
+$('brand').innerHTML=brand
+$('brand').firstElementChild.removeAttribute('href')
+$('router').innerHTML=icon('flow')+'总工 · Router'
+$('workers').innerHTML=['前端开发','后端开发','代码评审'].map(name=>'<span>'+icon('bot')+name+'</span>').join('')
+const next=localPath(new URLSearchParams(location.search).get('next'))
+let register=false
+const hint=next.startsWith('/join/')?'继续接受项目邀请':'继续你的项目'
+function mode(){
+  $('title').textContent=register?'创建账号':'欢迎回来'
+  $('hint').textContent=(register?'注册后':'登录后')+hint
+  $('toggle').textContent=register?'已有账号？返回登录':'还没有账号？注册'
+  $('nameField').hidden=!register
+  $('name').required=register
+  $('password').autocomplete=register?'new-password':'current-password'
+  $('password').placeholder=register?'至少 6 位':'输入密码'
+  $('go').textContent=register?'注册并继续':'登录'
+  message('')
 }
-$('doRegister').onclick = async () => {
-  const r = await post('/api/auth/register', { name: $('rname').value, email: $('remail').value, password: $('rpassword').value })
-  if (r.ok) location.href = '/home'; else say(r.error ?? '注册失败', false)
-}
-document.addEventListener('keydown', e => { if (e.key === 'Enter') ($('login').style.display === 'none' ? $('doRegister') : $('doLogin')).click() })
+mode()
+$('toggle').onclick=()=>{register=!register;mode()}
+handle($('auth'),async()=>{
+  await api('/api/auth/'+(register?'register':'login'),{name:$('name').value,email:$('email').value,password:$('password').value},{public:true})
+  location.replace(next)
+})
+if(location.pathname==='/') api('/api/me',undefined,{public:true}).then(me=>{if(me.user)location.replace(next)}).catch(()=>{})
 </script>
 </body>
 </html>

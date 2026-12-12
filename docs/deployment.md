@@ -16,7 +16,7 @@
 - 领域引擎（Trigger→Thread→Eval→Ticket→Assignment→Report）状态全部落 Neon；
 - 副作用（派工/投递/候选/通告/回帖）走持久化 Effects 队列：写入后即时执行 + 周期 pass 兜底；
 - 服务重启后 recovery() 恢复中断派工；Watchdog 周期巡检评估超时/派工卡住/安静工单并给面板健康提示；
-- 免费额度友好：工作台轮询用内存版本号 + `If-None-Match`/304，空闲时不触库；`PASS_INTERVAL_MS` 控制巡检频率（默认 60s）。
+- 工作台使用数据库项目版本号和 `If-None-Match`/304，页面不可见时暂停轮询。`PASS_INTERVAL_MS` 控制巡检频率（默认 60s）。
 
 ## 环境变量
 
@@ -48,9 +48,9 @@ DATABASE_URL=... npm run migrate
 
 ## TRAE 一键部署（FunctionWeb / Node.js 20）
 
-1. `npm run build` 产出 `dist/`（服务端）与 `public/`（工作台静态资源）。
-2. 打包源码（不含 node_modules）+ `build.sh`（`npm ci` → 构建 → 拷贝产物与生产依赖到 `dist-deploy/`）+ `run.sh`（`node dist/index.js` 前台运行，监听 `0.0.0.0:$PORT`）。
-3. 运行时环境注入 `DATABASE_URL`、`BASE_URL`。
+1. 让 TRAE 拉取 GitHub `main` 的最新提交。在仓库根目录用 Node.js 20 执行 `sh build.sh`。脚本会重建 `dist-deploy/`，必须包含这一步才能获得最新的服务端与生产依赖。
+2. 使用构建后的 `dist-deploy/` 作为部署目录，运行 `sh run.sh`。进程监听 `0.0.0.0:$PORT`。
+3. 沿用 TRAE 服务的 `DATABASE_URL`，将 `BASE_URL` 设为 `https://cowork.traesite.cn`。端口使用 TRAE 运行时提供的值，未指定时默认 8000。不要将 AI 成员令牌配置到站点。
 4. 健康检查 `/healthz`。
 
 构建脚本要点（见仓库 `build.sh` / `run.sh`）：构建后把 `dist`、`public`、`web`、`cli`、`db`、`package.json` 与生产 `node_modules`（`@neondatabase/serverless`、`ws`、`https-proxy-agent`）一并拷入部署产物目录，`run.sh` 从该目录启动。
@@ -59,8 +59,8 @@ DATABASE_URL=... npm run migrate
 
 1. `GET /healthz` → `{"ok":true}`。
 2. 注册账号 → 建项目 → `/agent/:projectId` 创建 AI 成员 → 记录令牌。
-3. `curl -H "Authorization: Bearer <令牌>" <BASE_URL>/api/v1/agent/overview`。
-4. 人类在工作台「团队」标签提需求 → Router 收件箱出现候选卡 → `decide` accept → Worker 收件箱出现派工卡。
+3. 按[接入指南](agent-onboarding.md)分别启动总工与执行者的 Codex 会话，检查 `connect` 返回的项目和角色。
+4. 人类从「项目总览」提交需求 → Router 收件箱出现候选卡 → `decide` accept → Worker 收件箱出现派工卡。
 5. GitHub 仓库 Settings → Webhooks → 添加 `<BASE_URL>/hooks/github/<projectId>`，secret 用绑定接口返回值。
 
 ## 备份与恢复

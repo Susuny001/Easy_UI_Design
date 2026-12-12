@@ -1,77 +1,79 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>项目 · Super-agent 协作平台</title>
-<link rel="stylesheet" href="/web/shared.css"/>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的项目 · Superagent</title>
+<link rel="stylesheet" href="/web/shared.css">
+<style>#projects{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(100%,305px),1fr));margin-top:30px}
+article.stack{grid-template-rows:auto 1fr auto auto}
+article .avatar{border-radius:12px;width:44px;height:44px}
+article h2 a{color:inherit;overflow-wrap:anywhere}article h2 a:hover{color:var(--blue)}
+article p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.empty{grid-column:1/-1;padding:65px 16px}.empty button{max-width:160px}
+#user{overflow-wrap:anywhere}</style>
 </head>
 <body>
-<div class="wrap">
-  <div class="topbar">
-    <span class="brand">Super<em>-agent</em> 协作平台</span>
-    <span class="spacer"></span>
-    <a id="adminLink" href="/admin" style="display:none">站点管理</a>
-    <span id="who" class="chip"></span>
-    <button id="logout">退出登录</button>
-  </div>
-
-  <div class="card">
-    <h2>我的项目</h2>
-    <div class="sub">打开项目进入 Nexus 工作台（画布编排 · 工单 · 团队 · 讨论）</div>
-    <table id="projects"><thead><tr><th>项目</th><th>成员数</th><th></th></tr></thead><tbody></tbody></table>
-    <div class="row" style="margin-top:16px">
-      <input id="pname" placeholder="新项目名" style="max-width:240px"/>
-      <button class="primary" id="create">创建项目</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>加入别人的项目</h2>
-    <div class="sub">输入邀请码（项目成员在 Nexus 团队页生成）</div>
-    <div class="row">
-      <input id="code" placeholder="邀请码" style="max-width:240px"/>
-      <button id="join">加入</button>
-    </div>
-  </div>
-  <div id="msg" class="msg" style="display:none"></div>
-</div>
-<script>
-const $ = id => document.getElementById(id)
-const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
-const post = async (u, b) => (await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json()
-const get = async u => (await fetch(u)).json()
-
-async function load() {
-  const me = await get('/api/me')
-  if (me.user == null) { location.href = '/login'; return }
-  $('who').textContent = me.user.name
-  if (me.isAdmin === true) $('adminLink').style.display = 'inline'
-  const tb = document.querySelector('#projects tbody')
-  tb.innerHTML = ''
-  for (const p of me.projects) {
-    const tr = document.createElement('tr')
-    const td1 = document.createElement('td')
-    const a = document.createElement('a'); a.href = `/app/${p.id}`; a.textContent = p.name; td1.appendChild(a)
-    const d = document.createElement('div'); d.style.color = 'var(--muted)'; d.style.fontSize = '12px'; d.textContent = p.description; td1.appendChild(d)
-    const td2 = document.createElement('td'); td2.textContent = `${p.memberCount} 名成员`
-    const td3 = document.createElement('td')
-    const ai = document.createElement('a'); ai.href = `/agent/${p.id}`; ai.textContent = '接入我的 AI'; ai.style.marginRight = '10px'
-    const open = document.createElement('a'); open.href = `/app/${p.id}`; open.textContent = '打开工作台'
-    td3.append(ai, open)
-    tr.append(td1, td2, td3); tb.appendChild(tr)
+<main class="wrap">
+  <header class="topbar"><div id="brand"></div><div class="row"><a id="admin" hidden href="/admin">站点管理</a><span id="user" class="row"></span><button id="logout" class="ghost">退出登录</button></div></header>
+  <div class="between"><div><h1>我的项目</h1><p class="sub">打开项目，和你的团队一起处理需求。</p></div>
+  <div class="row"><button id="join">加入项目</button><button class="primary" id="create">新建项目</button></div></div>
+  <div id="msg" role="alert" hidden></div>
+  <section id="projects" aria-live="polite">正在加载项目…</section>
+  <dialog id="modal" aria-labelledby="title">
+    <form id="form"><div class="between"><h2 id="title"></h2><button type="button" aria-label="关闭" id="close" class="ghost"></button></div>
+    <label for="input" id="label"></label><input id="input" required maxlength="400">
+    <div id="description"><label for="desc">项目简介（选填）</label><textarea id="desc" maxlength="500" placeholder="团队要共同完成什么？"></textarea></div>
+    <div id="error" role="alert" hidden class="msg err"></div><button class="primary wide" id="submit"></button></form>
+  </dialog>
+</main>
+<script type="module">
+import {$,api,avatar,brand,escape as e,icon,handle,message} from '/web/ui.js'
+$('brand').innerHTML=brand
+if(new URLSearchParams(location.search).has('missing'))message('无法打开该项目，请检查链接或请项目负责人重新邀请。')
+$('create').innerHTML=icon('plus')+'新建项目'
+$('close').innerHTML=icon('close')
+$('close').onclick=()=>$('modal').close()
+let create
+function openForm(creating) {
+  create=creating
+  $('form').reset()
+  $('error').hidden=true
+  $('title').textContent=create?'新建项目':'加入项目'
+  $('submit').textContent=create?'创建并进入项目':'查看邀请'
+  $('label').textContent=create?'项目名称':'邀请码或邀请链接'
+  $('input').placeholder=create?'例如：移动端体验优化':'粘贴负责人发送的邀请'
+  $('description').hidden=!create
+  $('modal').showModal()
+  $('input').focus()
+}
+$('create').onclick=()=>openForm(true)
+$('join').onclick=()=>openForm(false)
+handle($('form'),async()=>{
+  const value=$('input').value.trim()
+  if(!create){
+    const code=value.replace(/\/$/,'').split('/').pop()
+    if(!/^[\w-]+$/.test(code)) throw new Error('请输入有效的邀请码或链接')
+    location.assign('/join/'+code)
+    return
   }
+  const data=await api('/api/projects',{name:value,description:$('desc').value.trim()})
+  location.assign('/app/'+data.projectId)
+},text=>{$('error').hidden=false;$('error').textContent=text})
+handle($('logout'),async()=>{await api('/api/auth/logout',{});location.replace('/login')})
+async function load(){
+  const {user,projects,isAdmin}=await api('/api/me')
+  $('admin').hidden=!isAdmin
+  $('user').innerHTML=avatar(user.name)+e(user.name)
+  $('projects').innerHTML=projects.map((p,i)=>`<article class="card stack">
+    <div class="between"><span class="avatar tone${i%5}">${icon('folder')}</span><small>${p.owner?'负责人':'成员'}</small></div>
+    <div><h2><a href="/app/${p.id}">${e(p.name)}</a></h2><p class="sub">${e(p.description)||'尚未添加项目简介'}</p></div>
+    <div class="between"><small class="inline">${icon('people')} ${p.memberCount} 位成员</small><a href="/agent/${p.id}?from=home">接入 AI</a></div>
+    <a class="btn" href="/app/${p.id}">打开工作台 ${icon('arrow')}</a>
+  </article>`).join('')||`<div class="card empty">${icon('folder')}<h3>创建第一个项目</h3>先接入一名总工和一名执行者，就可以提交需求了。<br><button id="first" class="primary wide">新建项目</button></div>`
+  if($('first')) $('first').onclick=()=>openForm(true)
 }
-$('logout').onclick = async () => { await post('/api/auth/logout', {}); location.href = '/login' }
-$('create').onclick = async () => {
-  const r = await post('/api/projects', { name: $('pname').value })
-  if (r.ok) location.href = `/app/${r.projectId}`; else say(r.error ?? '创建失败', false)
-}
-$('join').onclick = async () => {
-  const r = await post(`/api/invites/${encodeURIComponent($('code').value.trim())}/join`, {})
-  if (r.ok) location.href = `/app/${r.projectId}`; else say(r.error ?? '加入失败', false)
-}
-load()
+window.addEventListener('pageshow',()=>load().catch(err=>message(err.message)))
 </script>
 </body>
 </html>

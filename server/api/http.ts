@@ -9,6 +9,7 @@ export interface Ctx {
   path: string
   params: Record<string, string>
   query: URLSearchParams
+  rawBody?: string
   body: unknown
   cookies: Record<string, string>
   setCookie(name: string, value: string, opts?: { maxAge?: number; httpOnly?: boolean; path?: string }): void
@@ -53,6 +54,7 @@ export class App {
       setCookie(name, value, opts = {}) {
         let c = `${name}=${encodeURIComponent(value)}; Path=${opts.path ?? '/'}`
         if (opts.httpOnly !== false) c += '; HttpOnly; SameSite=Lax'
+        if (req.headers['x-forwarded-proto'] === 'https') c += '; Secure'
         if (opts.maxAge != null) c += `; Max-Age=${opts.maxAge}`
         setCookies.push(c)
       },
@@ -76,6 +78,8 @@ export class App {
         req.on('error', resolve)
       })
       const raw = Buffer.concat(chunks).toString('utf8')
+      if (size > 1_500_000) return ctx.json({ error: '内容过长' }, 413)
+      ctx.rawBody = raw
       if (raw.length > 0) {
         try { ctx.body = JSON.parse(raw) } catch { ctx.body = raw }
       }
@@ -98,7 +102,7 @@ export class App {
         console.error('[http]', (err as Error).stack ?? String(err))
         if (res.headersSent === false) {
           res.writeHead(500, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'internal', message: (err as Error).message }))
+          res.end(JSON.stringify({ error: 'internal' }))
         } else res.end()
       })
     })

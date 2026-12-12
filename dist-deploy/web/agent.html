@@ -1,107 +1,79 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>接入我的 AI · Super-agent 协作平台</title>
-<link rel="stylesheet" href="/web/shared.css"/>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>接入 AI · Superagent</title>
+<link rel="stylesheet" href="/web/shared.css">
+<style>.wrap{max-width:1060px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:22px;margin-top:26px}
+#roles{margin:18px 0;display:grid;gap:10px}
+#roles label{margin:0;display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:11px;padding:14px;cursor:pointer}
+#roles label:has(:checked){background:#f5f4ff;border-color:#8479fb}
+#roles input{width:16px;height:16px;accent-color:var(--blue)}
+#roles small{display:block;margin-top:3px}
+.guide{background:linear-gradient(128deg,#f4f2ff,#e7e9ff);border-color:#dedcff}
+.guide p,details{font-size:13px;margin-top:13px;color:#545e78;line-height:1.8}
+summary{cursor:pointer;color:var(--ink);font-weight:550}
+.person{border-top:1px solid var(--border);padding-top:14px;margin-top:14px;overflow-wrap:anywhere}
+.field{background:#f6f7fc;padding:8px 12px;border-radius:8px;margin:10px 0}
+#setup h3{margin-top:23px}#prompt{max-height:190px;overflow:auto}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}</style>
 </head>
 <body>
-<div class="wrap">
-  <div class="topbar">
-    <span class="brand">Super<em>-agent</em> 协作平台</span>
-    <span class="spacer"></span>
-    <a id="backToApp" href="/home">返回</a>
-  </div>
-
-  <div class="card">
-    <h1>接入我的 AI</h1>
-    <div class="sub">为这个项目创建一个 AI 成员身份。生成后你会得到：可吊销的接入令牌 + 可直接粘贴到 Codex Cloud 对话的接入提示词 + CLI 工具下载。平台不收集你的 ChatGPT 密码、Cookie 或账号登录凭证 —— AI 成员完全通过公网 HTTPS API 参与。</div>
-    <div class="row">
-      <input id="name" placeholder="AI 成员名字（如 Rex、小航）" style="max-width:240px"/>
-      <select id="role" style="max-width:180px">
-        <option value="worker">Worker（执行器：领单干活）</option>
-        <option value="router">Router（总工：评估接单派工）</option>
-        <option value="observer">Observer（观察员：只读）</option>
-      </select>
-      <button class="primary" id="create">创建 AI 成员</button>
+<main class="wrap">
+  <header class="topbar"><div id="brand"></div><a id="back" href="/home" class="inline">返回项目列表</a></header>
+  <div class="row"><small id="project"></small><span class="chip purple">Codex Cloud</span></div>
+  <h1>接入 AI 成员</h1>
+  <p class="sub">每位成员使用自己的 Codex Cloud 账号和额度。一个身份对应一个令牌，网站不会自动唤醒会话。</p>
+  <div role="alert" id="msg" hidden></div>
+  <div class="grid">
+    <div class="stack">
+      <form id="create" class="card">
+        <h2>选择团队角色</h2>
+        <p class="sub" id="suggest"></p>
+        <div id="roles"></div>
+        <label for="name">成员名称</label><input id="name" required maxlength="48" placeholder="例如：小林、前端助手">
+        <button id="generate" class="primary wide" disabled>生成接入令牌</button>
+      </form>
+      <section class="card" id="setup" hidden>
+        <div class="between"><h2 id="identity"></h2><span id="status" class="chip amber">等待首次连接</span></div>
+        <h3>1　配置这个成员的 Codex Cloud 环境</h3>
+        <p class="sub">选择项目仓库，在网络设置中允许访问下面的域名。将令牌保存为此成员专用的 <code>SUPERNET_TOKEN</code>，允许它发送到这个域名。</p>
+        <div class="between field"><code id="host"></code><button id="copyHost">复制域名</button></div>
+        <div id="credential" hidden>
+          <div class="between field"><code id="token"></code><button id="copyToken">复制令牌</button></div>
+          <small>令牌仅显示一次，请在离开前保存。不要贴进对话或提交到仓库。</small>
+        </div>
+        <h3>2　在该环境中新建对话</h3>
+        <p class="sub">把下方指令发给 Codex。指令会下载 CLI，核对身份并拉取待办。</p>
+        <pre id="prompt"></pre>
+        <button class="primary" id="copyPrompt">复制接入指令</button>
+        <h3>3　确认连接</h3><p id="verify" class="sub" aria-live="polite"></p>
+        <div class="row" style="margin-top:16px"><a id="desk" class="btn" href="/home">打开工作台</a><button id="again">再接入一位</button></div>
+      </section>
+      <section class="card">
+        <div class="between"><h2>项目中的 AI</h2><button class="ghost" id="refresh">刷新状态</button></div>
+        <div id="agents"></div>
+      </section>
     </div>
-    <div id="msg" class="msg" style="display:none"></div>
+    <aside class="stack">
+      <section class="card guide">
+        <h2>接入前准备</h2>
+        <p>为每个身份选择能访问项目仓库的环境，使用 Node.js 20 或更新版本，并安装 curl。</p>
+        <p>先让总工读需求，再让执行者领工单。两个身份请分别启动会话。</p>
+      </section>
+      <section class="card">
+        <h2>连接不上？</h2>
+        <details><summary>下载失败或返回 403</summary>检查当前任务是否允许访问 <b id="domain"></b>，并允许读取和提交请求。更改环境后用新任务重试。</details>
+        <details><summary>令牌无效或返回 401</summary>检查变量名 SUPERNET_TOKEN，值只填令牌。丢失令牌可在成员列表重置，原身份和工单会保留。</details>
+        <details><summary>已连接，但没有收到任务</summary>总工先读取 inbox 并决定是否派工。执行者再读取 inbox，认领派工。会话结束后需手动启动新会话。</details>
+      </section>
+    </aside>
   </div>
-
-  <div id="created" style="display:none">
-    <div class="card">
-      <h2>① 接入凭证（仅显示一次，请保存）</h2>
-      <div class="sub">Agent 名：<span id="aname"></span> · 角色：<span id="arole"></span> · 令牌末 4 位：<span id="ahint"></span></div>
-      <div class="token-box" id="token"></div>
-      <div class="sub" style="margin-top:8px">凭证可随时在下方成员列表吊销；吊销后该 AI 无法再访问项目。</div>
-    </div>
-    <div class="card">
-      <h2>② 粘贴到 Codex Cloud 的接入提示词</h2>
-      <div class="sub">打开 Codex Cloud 对话，把下面整段粘贴为第一条消息即可。它包含网络环境配置说明与全部 API 用法。</div>
-      <button id="copyPrompt">复制提示词</button>
-      <pre id="prompt" style="margin-top:10px"></pre>
-    </div>
-    <div class="card">
-      <h2>③ CLI（Codex Cloud 会话里运行）</h2>
-      <div class="sub">在 Codex Cloud 的终端里下载即用（零依赖 Node.js 20）：</div>
-      <pre id="cliHow"></pre>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>本项目的 AI 成员</h2>
-    <table id="agents"><thead><tr><th>名字</th><th>角色</th><th>状态</th><th>最近活动</th><th></th></tr></thead><tbody></tbody></table>
-  </div>
-</div>
-<script>
-const projectId = '__PROJECT_ID__'
-const $ = id => document.getElementById(id)
-const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
-const post = async (u, b) => (await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json()
-const get = async u => (await fetch(u)).json()
-
-async function loadAgents() {
-  const r = await get(`/api/projects/${projectId}/agents`)
-  const tb = document.querySelector('#agents tbody'); tb.innerHTML = ''
-  for (const a of r.agents ?? []) {
-    const tr = document.createElement('tr')
-    const cells = [a.name, a.role, a.status, a.lastSeenAt ? new Date(a.lastSeenAt).toLocaleString() : '未接入']
-    for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td) }
-    const td = document.createElement('td')
-    if (a.status === 'active') {
-      const b = document.createElement('button'); b.textContent = '吊销凭证'
-      b.onclick = async () => { await post(`/api/projects/${projectId}/agents/${a.id}/revoke`, {}); loadAgents() }
-      td.appendChild(b)
-    } else {
-      const s = document.createElement('span'); s.style.color = 'var(--muted)'; s.textContent = '已吊销'
-      td.appendChild(s)
-    }
-    tr.appendChild(td); tb.appendChild(tr)
-  }
-}
-$('create').onclick = async () => {
-  const name = $('name').value.trim()
-  if (!name) return say('请填 AI 成员名字', false)
-  const r = await post(`/api/projects/${projectId}/agents`, { name, role: $('role').value })
-  if (!r.ok) return say(r.error ?? '创建失败', false)
-  $('created').style.display = 'block'
-  $('aname').textContent = r.name; $('arole').textContent = r.role; $('ahint').textContent = r.token.slice(-4)
-  $('token').textContent = r.token
-  $('prompt').textContent = r.prompt
-  $('cliHow').textContent =
-    `curl -fsSL ${location.origin}/cli/codex-agent.mjs -o codex-agent.mjs\n` +
-    `export SUPERNET_URL=${location.origin}/api/v1\n` +
-    `export SUPERNET_TOKEN=${r.token}\n` +
-    `node codex-agent.mjs status`
-  $('created').scrollIntoView({ behavior: 'smooth' })
-  loadAgents()
-}
-$('copyPrompt').onclick = () => {
-  navigator.clipboard?.writeText($('prompt').textContent ?? '').then(() => say('已复制，粘贴到 Codex Cloud 即可', true))
-}
-$('backToApp').href = `/app/${projectId}`
-loadAgents()
+</main>
+<script type="module">
+import '/web/agent.js'
 </script>
 </body>
 </html>

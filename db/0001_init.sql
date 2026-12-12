@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS triggers (
   UNIQUE (project_id, source, ext_id)
 );
 
+CREATE INDEX IF NOT EXISTS triggers_recent_by_thread ON triggers (project_id, thread_key, at DESC);
+
 CREATE TABLE IF NOT EXISTS thread_links (
   trigger_id text NOT NULL REFERENCES triggers(id) ON DELETE CASCADE,
   project_id uuid NOT NULL,

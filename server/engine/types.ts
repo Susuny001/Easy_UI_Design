@@ -144,7 +144,7 @@ export function ticketStage(t: TicketRow): TicketStage {
     if (st === 'failed') return { stage: 'person', action: 'failed' }
     if (latest?.question != null && (st === 'waiting' || st === undefined)) return { stage: 'person', action: 'answer' }
   }
-  if (t.latest_report?.state === 'ready' && running === undefined) return { stage: 'person', action: 'review' }
+  if (t.latest_report?.state === 'ready') return { stage: 'person', action: 'review' }
   if (running === undefined) return { stage: 'idle' }
   return running.state === 'pending' ? { stage: 'working', action: 'queued' } : { stage: 'working', action: 'ongoing' }
 }

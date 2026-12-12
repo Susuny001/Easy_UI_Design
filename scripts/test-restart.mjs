@@ -4,8 +4,9 @@
  * 自行管理服务器进程：跑一段工作 → kill → 重启 → 验证状态完整 + 中断标记 + Agent 状态恢复。
  * 前置：npm run build 已完成。
  */
-import { spawn, execSync } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 
+let child
 const PORT = '8140'
 const BASE = `http://localhost:${PORT}`
 const results = []
@@ -15,21 +16,25 @@ const env = { ...process.env, PORT, BASE_URL: BASE, PASS_INTERVAL_MS: '60000' }
 
 async function startServer() {
   const out = (await import('node:fs')).openSync('/tmp/restart-server.log', 'a')
-  const child = spawn('node', ['--env-file=.env', 'dist/index.js'], { env, stdio: ['ignore', out, out], detached: true })
+  child = spawn(process.execPath, [...(process.env.DATABASE_URL ? [] : ['--env-file=.env']), 'dist/index.js'], { env, stdio: ['ignore', out, out], detached: true })
   child.unref()
   for (let i = 0; i < 45; i++) {
     await new Promise(r => setTimeout(r, 1000))
     try {
       const r2 = await fetch(BASE + '/healthz')
-      if (r2.ok) return
+      if (r2.ok && child.exitCode === null && child.signalCode === null) return
     } catch { /* not yet */ }
   }
   throw new Error('服务器 45s 内未就绪，看 /tmp/restart-server.log')
 }
 
 async function stopServer() {
-  try { execSync(`pkill -f "dist/index.js" || true`) } catch { /* ignore */ }
-  await new Promise(r => setTimeout(r, 1500))
+  if (child && child.exitCode == null && child.signalCode == null) {
+    const stopped = new Promise(resolve => child.once('exit', resolve))
+    child.ref()
+    child.kill('SIGTERM')
+    await stopped
+  }
 }
 
 async function req(url, opts = {}) {
@@ -85,8 +90,8 @@ try {
   check('事件日志跨重启完整', (events.json?.events ?? []).length >= 8, `${events.json?.events?.length} 条`)
 
   // ─── CLI 冒烟 ───
-  const cli = execSync(`node cli/codex-agent.mjs status`, { env: { ...env, SUPERNET_URL: `${BASE}/api/v1`, SUPERNET_TOKEN: workerToken }, encoding: 'utf8' })
-  check('Agent CLI 冒烟（status）', cli.includes('"ok": true') || cli.includes('"ok"'), cli.slice(0, 40).replace(/\n/g, ' '))
+  const cli = execFileSync(process.execPath, ['cli/codex-agent.mjs','status'], { env: { ...env, SUPERNET_URL: `${BASE}/api/v1`, SUPERNET_TOKEN: workerToken }, encoding: 'utf8' })
+  check('Agent CLI 冒烟（status）', JSON.parse(cli).you?.name === '工作W', cli.slice(0, 40).replace(/\n/g, ' '))
 
   console.log(results.every(x => x.ok) ? '\n✅ 重启恢复与 CLI 测试全部通过' : '\n❌ 存在失败项')
 } finally {

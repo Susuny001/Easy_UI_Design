@@ -1,4 +1,24 @@
-# 真实测试结果
+# 工作台与接入流程回归
+
+本次测试使用 TRAE 构建脚本产出的应用、隔离的本地 PostgreSQL 和测试身份。数据库驱动通过本地 WebSocket 转发连接测试库。未部署线上环境，未调用真实订阅额度。Webhook 测试使用签名样本。
+
+| 验证 | 结果 |
+| --- | --- |
+| Node.js 20 下在干净目录运行 `sh build.sh` | 构建成功，测试使用 `dist-deploy/` 中的服务端、静态资源和 CLI |
+| `npm run e2e` | 64 项通过，包括切换项目、总工交接、角色校验、派工、人工验收、Webhook 签名与重复投递、会话与令牌恢复 |
+| `node scripts/team-smoke.mjs` | 5 个测试用户和 10 个 API 身份，9 张工单并发分派、认领、汇报、验收 |
+| `node scripts/test-restart.mjs` | 7 项通过，覆盖服务重启、恢复通知、事件记录和 CLI |
+| Chromium 桌面和手机视口 | 邀请后登录回跳、按筛选返回、输入草稿保留、下载 CLI 接入、答复和验收通过。检查页面无横向溢出或未捕获的脚本异常 |
+
+本地验收会创建用户和项目，请使用独立测试库。运行 `npm run build` 后设置测试库 `DATABASE_URL`，以 `PORT=8123 BASE_URL=http://localhost:8123 npm start` 启动，再在其他终端运行端到端测试和团队测试。重启脚本单独启动端口 8140 的服务。
+
+[项目总览](screenshots/overview.png) · [AI 接入](screenshots/agents.png) · [验收](screenshots/review.png) · [团队画布](screenshots/canvas.png) · [手机工单](screenshots/mobile-list.png) · [使用指南](screenshots/guide.png)
+
+---
+
+# 上一版历史测试记录
+
+以下是仓库原有版本的验收记录，仅供历史对照。
 
 测试时间：2026-12-12。环境：本地构建 + TRAE 一键部署公网实例 + Neon PostgreSQL（ap-southeast-1，PostgreSQL 18.7）。
 

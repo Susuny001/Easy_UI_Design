@@ -11,7 +11,7 @@
  * 命令：
  *   status                                    身份/项目/纪律概览
  *   inbox [--wait 秒]                         收件箱（派工卡/输入/候选卡/通告）
- *   inbox-read [id...]                        标记已读（不带 id = 全部）
+ *   inbox-read <id...>                        仅标记指定的消息已读
  *   ack <assignmentId>                        认领派工（开始执行）
  *   read <ticketId> [inputId...]              标记输入已读
  *   ticket <ticketId>                         工单详情
@@ -25,62 +25,158 @@
  *   state save -- <备注/状态>   state load
  *   exit -- <备注>
  */
-const VERSION = '1.0.0'
+import { spawn } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+const VERSION = '1.1.0'
 
-function env(name, fallback) { const v = process.env[name]; return v != null && v.length > 0 ? v : fallback }
-const BASE = env('SUPERNET_URL', env('SUPERNET_BASE', ''))
-const TOKEN = env('SUPERNET_TOKEN', env('SUPERNET_KEY', ''))
+function env(name, fallback) {
+  const v = process.env[name]
+  return v != null && v.length > 0 ? v : fallback
+}
+const base = env('SUPERNET_URL', env('SUPERNET_BASE', ''))
+  .replace(/\/+$/, '')
+  .replace(/\/api\/v1$/, '')
+const token = env('SUPERNET_TOKEN', env('SUPERNET_KEY', ''))
 
-if (BASE.length === 0 || TOKEN.length === 0) {
-  console.error('请先设置环境变量：\n  export SUPERNET_URL=https://<平台域名>/api/v1\n  export SUPERNET_TOKEN=<接入令牌>')
-  process.exit(1)
+// Node 20 fetch ignores HTTPS_PROXY. Use the system curl in proxied Cloud shells.
+// Feed the bearer header on stdin, never via a subprocess argument or a log.
+function proxied(url, payload) {
+  return new Promise((resolve, reject) => {
+    const args = ['-q', '-sS', '--max-time', '25', '--header', '@-', '-w', '\n%{http_code}', url]
+    if (payload) args.push('-H', 'Content-Type: application/json', '--data-raw', payload)
+    const child = spawn('curl', args)
+    child.stdout.setEncoding('utf8')
+    let data = ''
+    child.stdout.on('data', (buf) => {
+      data += buf
+    })
+    child.stderr.resume()
+    child.stdin.on('error', () => {})
+    child.on('error', () => reject(new Error('代理模式需要安装 curl')))
+    child.on('close', (code) => {
+      if (code)
+        return reject(
+          new Error(`网络连接失败 (curl ${code})，请检查代理及允许访问的域名 ${new URL(url).hostname}`),
+        )
+      resolve({ status: Number(data.slice(-3)), text: data.slice(0, -4) })
+    })
+    child.stdin.end(`Authorization: Bearer ${token}\n`)
+  })
 }
 
 async function api(path, body) {
-  const res = await fetch(BASE.replace(/\/$/, '') + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: `Bearer ${TOKEN}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const text = await res.text()
-  let json
-  try { json = JSON.parse(text) } catch { json = { raw: text } }
-  if (res.status === 401) {
-    console.error('令牌无效或已被吊销（invalid_token）')
+  if (!base || !token) throw new Error('请在当前环境设置 SUPERNET_URL 和 SUPERNET_TOKEN')
+  const origin = new URL(base)
+  if (
+    origin.protocol !== 'https:' &&
+    !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))
+  )
+    throw new Error('平台地址必须使用 HTTPS')
+  if (
+    origin.username ||
+    origin.password ||
+    origin.pathname !== '/' ||
+    origin.search ||
+    origin.hash ||
+    /\s/.test(token)
+  )
+    throw new Error('请检查平台地址与令牌格式')
+  const url = origin.origin + '/api/v1' + path
+  const payload = JSON.stringify(body)
+  let status, text
+  if (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY) {
+    ;({ status, text } = await proxied(url, payload))
+  } else {
+    const res = await fetch(url, {
+      method: payload ? 'POST' : 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(25000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: payload,
+    }).catch(() => {
+      throw new Error(`无法连接 ${origin.hostname}，请检查网络访问设置`)
+    })
+    status = res.status
+    text = await res.text()
+  }
+  if (status === 401) {
+    console.error('令牌无效或已吊销，请核对 SUPERNET_TOKEN 或在接入页重置令牌')
     process.exit(2)
   }
-  return { status: res.status, json }
+  let json
+  try {
+    json = JSON.parse(text)
+  } catch {
+    throw new Error(`HTTP ${status}，请检查域名 ${origin.hostname} 的网络权限和部署地址`)
+  }
+  if (status !== 200 || json?.ok !== true) throw new Error(`HTTP ${status} · ${json?.error || '响应异常'}`)
+  return { status, json }
 }
 
-function out(o) { console.log(JSON.stringify(o, null, 2)) }
-
-const args = process.argv.slice(2)
-const cmd = args[0] ?? ''
-const rest = args.slice(1)
-const dashIdx = rest.indexOf('--')
-const flags = rest.slice(dashIdx + 1)
-const positional = dashIdx >= 0 ? rest.slice(0, dashIdx) : rest
-const opt = name => { const i = flags.indexOf(name); return i >= 0 ? (flags[i + 1] ?? '') : undefined }
-const has = name => flags.includes(name)
-const freeText = () => flags.join(' ').trim()
+function out(o) {
+  console.log(JSON.stringify(o, null, 2))
+}
+const [cmd, ...rest] = process.argv.slice(2)
+const options = new Map()
+const positional = [],
+  words = []
+const opt = (key) => options.get(key)
+const has = (key) => options.has(key)
+const freeText = () => words.join(' ').trim()
 
 async function main() {
+  let text = false
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]
+    if (arg === '--') {
+      text = true
+      continue
+    }
+    if (arg === '--own') {
+      options.set(arg, true)
+      continue
+    }
+    if (
+      ['--kind', '--member', '--title', '--scope', '--reason', '--question', '--thread', '--wait'].includes(arg)
+    ) {
+      if (arg === '--wait' && rest[i + 1] == null) options.set(arg, '20')
+      else if (rest[i + 1] == null || rest[i + 1].startsWith('--')) throw new Error(`${arg} 缺少值`)
+      else options.set(arg, rest[++i])
+    } else if (arg.startsWith('--') && !text) throw new Error(`未知参数 ${arg}`)
+    else (text ? words : positional).push(arg)
+  }
   switch (cmd) {
-    case 'status': case 'overview': {
-      const r = await api('/agent/overview')
-      out(r.json)
+    case 'connect': {
+      const overview = (await api('/agent/overview')).json
+      const state = (await api('/agent/state')).json.state
+      const inbox = (await api('/agent/inbox')).json.messages
+      await api('/agent/heartbeat', { session: 'started' })
+      out({ ...overview, state, inbox })
       break
     }
+    case 'status':
+    case 'overview':
+      out((await api('/agent/overview')).json)
+      break
+    case 'loop':
     case 'inbox': {
-      const wait = opt('--wait')
-      const url = wait != null ? `/agent/inbox?wait=${encodeURIComponent(wait)}` : '/agent/inbox'
-      const r = await api(url)
-      out(r.json)
+      const wait = Number(opt('--wait') ?? 0)
+      if (!Number.isFinite(wait) || wait < 0 || wait > 300) throw new Error('等待时间应在 0 到 300 秒之间')
+      const deadline = Date.now() + wait * 1000
+      while (true) {
+        const inbox = (await api('/agent/inbox')).json
+        if (inbox.count || Date.now() >= deadline) {
+          out(inbox)
+          break
+        }
+        await delay(Math.min(3000, deadline - Date.now()))
+      }
       break
     }
     case 'inbox-read': {
-      const r = await api('/agent/inbox-read', { ids: positional.map(Number).filter(Number.isFinite) })
-      out(r.json)
+      const ids = positional.map(Number)
+      if (!ids.length || !ids.every((n) => Number.isSafeInteger(n) && n > 0)) throw new Error('请指定消息数字 ID')
+      out((await api('/agent/inbox-read', { ids })).json)
       break
     }
     case 'ack': {
@@ -100,8 +196,10 @@ async function main() {
     }
     case 'report': {
       const r = await api('/agent/report', {
-        ticketId: positional[0], state: positional[1],
-        summary: freeText(), question: opt('--question'),
+        ticketId: positional[0],
+        state: positional[1],
+        summary: freeText(),
+        question: opt('--question'),
       })
       out(r.json)
       break
@@ -115,13 +213,20 @@ async function main() {
       const r = await api('/agent/decide', {
         triggerIds: positional,
         kind: opt('--kind') ?? 'accept',
-        member: opt('--member'), title: opt('--title'), scope: opt('--scope'), reason: opt('--reason'),
+        member: opt('--member'),
+        title: opt('--title'),
+        scope: opt('--scope'),
+        reason: opt('--reason'),
       })
       out(r.json)
       break
     }
     case 'handback': {
-      const r = await api('/agent/handback', { ticketId: positional[0], triggerId: positional[1], reason: freeText() })
+      const r = await api('/agent/handback', {
+        ticketId: positional[0],
+        triggerId: positional[1],
+        reason: freeText(),
+      })
       out(r.json)
       break
     }
@@ -131,7 +236,11 @@ async function main() {
       break
     }
     case 'bind-thread': {
-      const r = await api('/agent/bind-thread', { ticketId: positional[0], thread: positional[1], own: has('--own') })
+      const r = await api('/agent/bind-thread', {
+        ticketId: positional[0],
+        thread: positional[1],
+        own: has('--own'),
+      })
       out(r.json)
       break
     }
@@ -142,7 +251,10 @@ async function main() {
     }
     case 'state': {
       if (positional[0] === 'save') {
-        const r = await api('/agent/state', { blob: freeText(), note: freeText() })
+        const r = await api('/agent/state', {
+          blob: freeText() || positional.slice(1).join(' '),
+          note: freeText() || positional.slice(1).join(' '),
+        })
         out(r.json)
       } else {
         const r = await api('/agent/state')
@@ -155,17 +267,16 @@ async function main() {
       out(r.json)
       break
     }
-    case 'loop': {
-      // 便捷循环：认领 → 提示待办（供自动化脚本/长会话使用）
-      const ib = (await api('/agent/inbox')).json
-      out(ib)
-      break
-    }
     default: {
-      console.error(`codex-agent CLI v${VERSION}\n用法见文件头注释。命令：status|inbox|inbox-read|ack|read|ticket|report|message|decide|handback|transfer|bind-thread|heartbeat|state|exit`)
+      console.error(
+        `codex-agent CLI v${VERSION}\n用法见文件头注释。命令：connect|status|inbox|inbox-read|ack|read|ticket|report|message|decide|handback|transfer|bind-thread|heartbeat|state|exit`,
+      )
       process.exit(64)
     }
   }
 }
 
-void main().catch(err => { console.error('请求失败：', err.message); process.exit(1) })
+void main().catch((err) => {
+  console.error('请求失败：', err.message)
+  process.exit(1)
+})

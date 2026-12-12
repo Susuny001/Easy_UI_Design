@@ -1,41 +1,35 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>加入项目 · Super-agent 协作平台</title>
-<link rel="stylesheet" href="/web/shared.css"/>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目邀请 · Superagent</title>
+<link rel="stylesheet" href="/web/shared.css">
+<style></style>
 </head>
 <body>
-<div class="wrap" style="max-width:420px;margin-top:10vh">
-  <div class="card">
-    <h1>加入项目</h1>
-    <div class="sub" id="info">正在读取邀请码……</div>
-    <div id="form" style="display:none">
-      <button class="primary" id="join">用当前账号加入</button>
-      <span style="color:var(--muted)">（未登录会先跳到登录）</span>
-    </div>
-    <div id="msg" class="msg" style="display:none"></div>
-  </div>
-</div>
-<script>
-const code = decodeURIComponent(location.pathname.split('/').pop())
-const $ = id => document.getElementById(id)
-const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
-(async () => {
-  const r = await (await fetch(`/api/invites/${encodeURIComponent(code)}`)).json()
-  if (r.error != null) return say(r.error, false)
-  $('info').textContent = `邀请你以 ${r.kind === 'agent' ? 'AI 成员' : '人类成员'} 身色加入「${r.projectName}」（角色 ${r.role}）`
-  if (r.used) return say('这个邀请码已被使用', false)
-  if (r.expired) return say('这个邀请码已过期', false)
-  $('form').style.display = 'block'
-})()
-$('join').onclick = async () => {
-  const r = await (await fetch(`/api/invites/${encodeURIComponent(code)}/join`, { method: 'POST' })).json()
-  if (r.ok) location.href = `/app/${r.projectId}`
-  else if (r.error === '请先注册/登录再加入') location.href = '/login'
-  else say(r.error ?? '加入失败', false)
+<main class="wrap" style="max-width:520px">
+<header class="topbar"><div id="brand"></div><a href="/home">返回项目列表</a></header>
+<section class="card"><h1>项目邀请</h1><p id="info" class="sub">正在核对邀请…</p>
+<div id="msg" role="alert" hidden></div><button class="primary wide" hidden id="join">加入项目</button></section></main>
+<script type="module">
+import {$,api,brand,login,handle,message} from '/web/ui.js'
+$('brand').innerHTML=brand
+const path='/api/invites/'+location.pathname.split('/').pop()
+async function load(){
+  const invite=await api(path)
+  if(invite.expired || invite.used) throw new Error('邀请已过期或被使用，请联系项目负责人重新邀请。')
+  const me=await api('/api/me',undefined,{public:true}).catch(()=>null)
+  $('info').textContent='邀请你加入「'+invite.projectName+'」'
+  $('join').textContent=me?'以 '+me.user.name+' 的身份加入':'登录或注册后继续'
+  $('join').hidden=false
+  handle($('join'),async()=>{
+    if(!me) return login()
+    const r=await api(path+'/join',{})
+    location.replace('/app/'+r.projectId)
+  })
 }
+load().catch(err=>{$('info').hidden=true;message(err.message)})
 </script>
 </body>
 </html>

@@ -3,14 +3,15 @@ import type { Db } from '../db.js'
 import type { App, Ctx } from './http.js'
 import { readBody } from './http.js'
 import type { Engine } from '../engine/engine.js'
-import type { StateView, VersionCache } from '../engine/state.js'
+import type { Watchdog } from '../engine/watchdog.js'
+import type { StateView } from '../engine/state.js'
 import { shortId } from '../util.js'
 
 export interface WorkbenchDeps {
   db: Db
   engine: Engine
+  watchdog: Watchdog
   stateView: StateView
-  versionCache: VersionCache
 }
 
 const SESSION_COOKIE = 'st_session'
@@ -30,10 +31,12 @@ async function resolveProject(db: Db, ctx: Ctx): Promise<{ projectId: string; us
      WHERE s.id = $1 AND s.expires_at > now()`, [token])
   if (rows.length === 0) return null
   const r = rows[0] as Record<string, unknown>
-  if (r.active_project == null) return null
-  const member = await db.query(`SELECT 1 FROM members WHERE project_id = $1 AND user_id = $2`, [String(r.active_project), String(r.user_id)])
+  // Each browser tab sends its project. Legacy API clients still use the session default.
+  const project = ctx.req.headers['x-project-id'] ?? r.active_project
+  if (typeof project !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(project)) return null
+  const member = await db.query(`SELECT 1 FROM members WHERE project_id = $1 AND user_id = $2 AND NOT suspended`, [project, String(r.user_id)])
   if (member.length === 0) return null
-  return { projectId: String(r.active_project), userId: String(r.user_id), name: String(r.name) }
+  return { projectId: project, userId: String(r.user_id), name: String(r.name) }
 }
 
 function unauthorized(ctx: Ctx): void {
@@ -41,7 +44,7 @@ function unauthorized(ctx: Ctx): void {
 }
 
 export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
-  const { db, engine, stateView, versionCache } = deps
+  const { db, engine, stateView } = deps
 
   const etagFor = (ctx: Ctx): string | null => {
     const inm = ctx.req.headers['if-none-match']
@@ -49,25 +52,32 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
   }
 
   const withEtag = async (ctx: Ctx, projectId: string, build: () => Promise<unknown>): Promise<void> => {
-    const local = versionCache.get(projectId)
-    const inm = etagFor(ctx)
-    if (local != null && inm === `"v${local}"`) {
-      ctx.res.writeHead(304, { ETag: `"v${local}"`, 'Cache-Control': 'no-store' })
+    // Tag the version *before* reading, so a concurrent write is never hidden behind a 304.
+    const version = await stateView.dbVersion(projectId)
+    const etag = `"${projectId}:${version}"`
+    ctx.header('ETag', etag)
+    if (etagFor(ctx) === etag) {
+      ctx.res.writeHead(304, { 'Cache-Control': 'no-store' })
       ctx.res.end()
       return
     }
     const body = await build()
-    const version = versionCache.get(projectId) ?? (await stateView.dbVersion(projectId))
-    versionCache.set(projectId, version)
-    ctx.header('ETag', `"v${version}"`)
     ctx.json(body)
   }
+
+  app.get('/__dsh_a2a/monitor', async ctx => {
+    const p = await resolveProject(db, ctx)
+    if (!p) return unauthorized(ctx)
+    const [health, events] = await Promise.all([
+      deps.watchdog.health(p.projectId), deps.watchdog.recentEvents(p.projectId, 40),
+    ])
+    ctx.json({ health, events })
+  })
 
   app.get('/__dsh_a2a/state', async ctx => {
     const p = await resolveProject(db, ctx)
     if (p == null) return unauthorized(ctx)
     await withEtag(ctx, p.projectId, async () => {
-      versionCache.set(p.projectId, await stateView.dbVersion(p.projectId))
       return stateView.stateBody(p.projectId, p.userId)
     })
   })
@@ -76,7 +86,6 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
     const p = await resolveProject(db, ctx)
     if (p == null) return unauthorized(ctx)
     await withEtag(ctx, p.projectId, async () => {
-      versionCache.set(p.projectId, await stateView.dbVersion(p.projectId))
       return stateView.saState(p.projectId)
     })
   })
@@ -92,23 +101,27 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
       ticket_id?: string
       trigger_id?: string
       reason?: string
+      reportAt?: string
       settings?: Record<string, unknown>
     }>(ctx)
     const action = String(b.action ?? '')
     switch (action) {
+      case 'message':
       case 'request': {
         const text = String(b.text ?? '').trim()
         if (text.length === 0) return ctx.json({ ok: false, error: '请填写内容' })
         // 新请求 = 新线程；thread 给定时为追加/回复
-        const thread = typeof b.thread === 'string' && b.thread.length > 0 ? b.thread : `web:req:${shortId('th')}`
+        const thread = action === 'message' ? 'web:general' : typeof b.thread === 'string' && b.thread.length > 0 ? b.thread : `web:req:${shortId('th')}`
         const r = await engine.receive(p.projectId, {
           source: 'web', ext: shortId('w') + ':' + p.userId.slice(0, 8),
           actorId: p.name, actorKind: 'human', person: true, text, thread,
-          threadLabel: '需求', meta: { userId: p.userId },
+          threadLabel: action === 'message' ? '项目讨论' : '需求', meta: { userId: p.userId },
         })
         await engine.evaluateDue(p.projectId)
-        return ctx.json({ ok: r === 'stored' || r === 'duplicate', stored: r })
+        return ctx.json({ ok: r === 'stored' || r === 'duplicate', stored: r, thread })
       }
+      case 'approve':
+        return ctx.json(await engine.approve(p.projectId, String(b.ticket_id ?? ''), p.name, String(b.reportAt ?? '')))
       case 'answer': {
         const ticketId = String(b.ticket_id ?? '')
         const text = String(b.text ?? '').trim()
@@ -130,9 +143,13 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
         return ctx.json(r)
       }
       case 'settings': {
+        const owner = await db.query('SELECT 1 FROM projects WHERE id=$1 AND owner_id=$2',[p.projectId,p.userId])
+        if (!owner.length) return ctx.json({error:'只有负责人可以设置团队'},403)
         const s = b.settings ?? {}
+        if (s.router && !(await db.query("SELECT 1 FROM agents WHERE project_id=$1 AND name=$2 AND role='router' AND status='active'",[p.projectId,s.router])).length)
+          return ctx.json({error:'请指定有效的总工'},400)
         await db.tx(async tx => {
-          const cur = await tx.query(`SELECT settings FROM projects WHERE id = $1`, [p.projectId])
+          const cur = await tx.query(`SELECT settings FROM projects WHERE id = $1 FOR UPDATE`, [p.projectId])
           const merged = { ...(((cur.rows[0] as Record<string, unknown>).settings ?? {}) as Record<string, unknown>), ...s }
           if (s.paused != null) merged.paused = s.paused
           if (s.router != null) merged.router = s.router
@@ -140,7 +157,8 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
           await tx.query(`UPDATE projects SET settings = $1 WHERE id = $2`, [JSON.stringify(merged), p.projectId])
           await tx.query(`UPDATE projects SET version = version + 1 WHERE id = $1`, [p.projectId])
         })
-        versionCache.bump(p.projectId)
+        if (s.router != null || s.paused === true) await engine.resetRouting(p.projectId)
+        await engine.evaluateDue(p.projectId)
         return ctx.json({ ok: true })
       }
       default:
@@ -175,61 +193,40 @@ export function registerWorkbenchRoutes(app: App, deps: WorkbenchDeps): void {
     ctx.json({ ok: false, error: '未知 action' }, 400)
   })
 
-  /** 画布操作：建队/加成员/移除成员（成员管理）。canvas-wire 用 action 字段。 */
+  // Canvas groups organise project members without changing account permissions.
   app.post('/__dsh_a2a/canvas', async ctx => {
     const p = await resolveProject(db, ctx)
-    if (p == null) return unauthorized(ctx)
-    const b = readBody<{ type?: string; action?: string; name?: string; team?: string; ids?: string[]; id?: string; root?: boolean; slots?: number }>(ctx)
-    const action = String(b.action ?? b.type ?? '')
-    const ids = Array.isArray(b.ids) ? b.ids.map(String) : (b.id != null ? [String(b.id)] : [])
-    const team = String(b.team ?? b.name ?? 'main')
-    switch (action) {
-      case 'create':
-      case 'create-team':
-      case 'add-member':
-      case 'reorder':
-        // 画布编排反映领域成员表：返回当前成员确认
-        return ctx.json({ ok: true, team, members: ids })
-      case 'remove-member':
-      case 'remove':
-      case 'remove-team':
-        return ctx.json({ ok: true, team, members: [] })
-      case 'join-network':
-      case 'leave-network':
-        return ctx.json({ ok: true })
-      case 'set-root':
-        return ctx.json({ ok: true, team, root: b.root === true })
-      case 'set-team-slots':
-        return ctx.json({ ok: true, team })
-      case 'cli-home-options':
-        return ctx.json({ ok: true, homes: [] })
-      case 'confirm-member':
-        return ctx.json({ ok: true })
-      case 'restore-suspended':
-      case 'delete-suspended':
-        return ctx.json({ ok: true })
-      default:
-        return ctx.json({ ok: false, error: `未知画布操作 ${action}` }, 400)
-    }
-  })
-
-  /** 网络加入/离开（对单人操作确认，无实际网状路由）。 */
-  app.post('/__dsh_a2a/join', async ctx => ctx.json({ ok: true }))
-  app.post('/__dsh_a2a/leave', async ctx => ctx.json({ ok: true }))
-  app.post('/__dsh_a2a/roster-op', async ctx => ctx.json({ ok: true }))
-
-  /** 属主设置（简化：座位名 = 成员显示名确认）。 */
-  app.get('/__dsh_a2a/owner-settings', async ctx => {
-    const p = await resolveProject(db, ctx)
-    if (p == null) return unauthorized(ctx)
-    const rows = await db.query(`SELECT display_name FROM members WHERE project_id = $1`, [p.projectId])
-    const names = (rows as Array<Record<string, unknown>>).map(r => String(r.display_name))
-    ctx.json({ ok: true, seatNames: Object.fromEntries(names.map(n => [n, n])), teamJoinAllowlist: [], teamScope: true, teamScopeInfo: false, announce: false })
-  })
-
-  app.post('/__dsh_a2a/owner-settings', async ctx => {
-    const p = await resolveProject(db, ctx)
-    if (p == null) return unauthorized(ctx)
-    ctx.json({ ok: true })
+    if (!p) return unauthorized(ctx)
+    const b = readBody<{type:string;name?:string;team?:string;ids?:string[];ops?:Array<{op:string;id:string}>}>(ctx)
+    const name = String(b.name ?? b.team ?? '').trim()
+    if (!name || name.length>40) return ctx.json({error:'请在团队成员页管理项目身份'},400)
+    const result = await db.tx(async tx => {
+      await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [p.projectId])
+      const members = (await tx.query(`SELECT user_id,agent_id FROM members WHERE project_id=$1 AND NOT suspended`, [p.projectId])).rows
+      const all = members.map(m=>m.agent_id?'agent:'+m.agent_id:'user:'+m.user_id)
+      const row = (await tx.query("SELECT value FROM kv WHERE project_id=$1 AND key='groups'", [p.projectId])).rows[0]
+      const groups = (row?.value ?? []) as Array<{name:string;ids:string[]}>
+      const group = groups.find(g=>g.name===name)
+      const ids = Array.isArray(b.ids) ? [...new Set(b.ids.filter(i=>all.includes(i)))] : []
+      if (name==='main') return {error:'主组包含所有成员，框选卡片后点击建队即可另建分组'}
+      if (b.type==='create-team') {
+        if (group || ids.length<2) return {error:'请选择至少两名成员并使用新组名'}
+        groups.push({name,ids})
+      } else if (!group) return {error:'该分组不存在'}
+      else if (b.type==='remove-team') groups.splice(groups.indexOf(group),1)
+      else if (b.type==='add-member') group.ids=[...new Set([...group.ids,...ids])]
+      else if (b.type==='remove-member') group.ids=group.ids.filter(i=>!ids.includes(i))
+      else if (b.type==='reorder' && Array.isArray(b.ops)) {
+        for (const op of b.ops) {
+          group.ids=group.ids.filter(i=>i!==op.id)
+          if (op.op==='add' && all.includes(op.id)) group.ids.push(op.id)
+        }
+      } else return {error:'请在团队成员页配置派工角色'}
+      await tx.query(`INSERT INTO kv (project_id,key,value) VALUES ($1,'groups',$2)
+        ON CONFLICT (project_id,key) DO UPDATE SET value=EXCLUDED.value`,[p.projectId,JSON.stringify(groups)])
+      await tx.query('UPDATE projects SET version=version+1 WHERE id=$1',[p.projectId])
+      return {ok:true}
+    })
+    ctx.json(result, result.ok ? 200 : 400)
   })
 }

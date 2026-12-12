@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>站点管理 · Super-agent 协作平台</title>
+<link rel="stylesheet" href="/web/shared.css"/>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <span class="brand">Super<em>-agent</em> 协作平台 · 站点管理</span>
+    <span class="spacer"></span>
+    <a href="/home">返回项目页</a>
+    <button id="refresh">刷新</button>
+  </div>
+  <div class="card" style="overflow-x:auto">
+    <h2>全站用户</h2>
+    <div class="sub">管理员视角：所有注册账号、最近登录时间。删除账号会同时清理其会话、成员关系与名下项目（含工单数据）。</div>
+    <table id="users">
+      <thead><tr><th>名字</th><th>邮箱</th><th>注册时间</th><th>最近登录</th><th>参与/名下项目</th><th>状态</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="msg" class="msg" style="display:none"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id)
+const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.style.display = 'block' }
+
+async function load() {
+  const r = await fetch('/api/admin/users')
+  if (r.status === 403) { say('你不是站点管理员', false); return }
+  if (r.status === 401) { location.replace('/login?next=/admin'); return }
+  const { users } = await r.json()
+  const tb = document.querySelector('#users tbody')
+  tb.innerHTML = ''
+  for (const u of users) {
+    const tr = document.createElement('tr')
+    const cell = t => { const td = document.createElement('td'); td.textContent = t; return td }
+    tr.append(
+      cell(u.name + (u.isSelf ? '（我）' : '')),
+      cell(u.email),
+      cell(new Date(u.createdAt).toLocaleString()),
+      cell(u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : '从未登录'),
+      cell(`${u.memberOf} / ${u.owned}`),
+      (() => { const td = document.createElement('td')
+        const chip = document.createElement('span')
+        chip.className = 'chip' + (u.online ? ' live' : '')
+        chip.textContent = u.online ? '在线' : '离线'
+        td.appendChild(chip); return td })(),
+      (() => { const td = document.createElement('td')
+        if (!u.isSelf) {
+          const b = document.createElement('button')
+          b.textContent = '删除账号'
+          b.style.borderColor = 'var(--danger)'
+          b.onclick = async () => {
+            if (!confirm(`删除账号「${u.name} ${u.email}」？其名下项目与工单数据会一并删除，不可恢复。`)) return
+            const d = await fetch(`/api/admin/users/${u.id}/delete`, { method: 'POST' })
+            const j = await d.json().catch(() => ({}))
+            if (j.ok) { say(`已删除 ${j.deleted}`, true); load() }
+            else say(j.error ?? '删除失败', false)
+          }
+          td.appendChild(b)
+        }
+        return td })()
+    )
+    tb.appendChild(tr)
+  }
+}
+$('refresh').onclick = load
+load()
+</script>
+</body>
+</html>

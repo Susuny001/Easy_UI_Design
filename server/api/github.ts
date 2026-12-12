@@ -2,7 +2,7 @@
  * GitHub Webhook：/hooks/github/:projectId，HMAC-SHA256 验签，X-GitHub-Delivery 去重。
  * 事件 → 领域 Trigger：issue/PR/评论/push/CI；PR 关闭/合并 → threadClosed → 工单收尾。
  */
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
 import type { Db } from '../db.js'
 import type { App, Ctx } from './http.js'
 import type { Engine } from '../engine/engine.js'
@@ -31,19 +31,21 @@ export function registerGithubRoutes(app: App, deps: GithubDeps): void {
     if (hook.length === 0) return ctx.json({ error: '这个项目没有绑定 GitHub 仓库' }, 404)
     const repo = String((hook[0] as Record<string, unknown>).repo)
     const secret = String((hook[0] as Record<string, unknown>).secret)
-    const raw = typeof ctx.body === 'string' ? ctx.body : JSON.stringify(ctx.body ?? {})
+    const raw = ctx.rawBody ?? ''
     const sig = (ctx.req.headers['x-hub-signature-256'] as string | undefined) ?? (ctx.req.headers['x-hub-signature'] as string | undefined)
     if (!verify(secret, raw, sig)) return ctx.json({ error: '签名不对' }, 401)
     const delivery = String(ctx.req.headers['x-github-delivery'] ?? '')
     const event = String(ctx.req.headers['x-github-event'] ?? 'push')
     const payload = (ctx.body ?? {}) as Record<string, unknown>
-    if (delivery.length > 0) {
-      const dup = await db.query(`SELECT 1 FROM github_events WHERE delivery_id = $1`, [delivery])
-      if (dup.length > 0) return ctx.json({ ok: true, deduped: true })
-      await db.query(`INSERT INTO github_events (delivery_id, project_id, event, payload) VALUES ($1,$2,$3,$4)`,
+    const repository = payload.repository as {full_name?: string} | undefined
+    if (repository?.full_name && repository.full_name.toLowerCase() !== repo.toLowerCase())
+      return ctx.json({error:'仓库与绑定配置不一致'}, 400)
+    if (delivery) {
+      const [claimed] = await db.query(`INSERT INTO github_events (delivery_id,project_id,event,payload)
+        VALUES ($1,$2,$3,$4) ON CONFLICT (project_id,delivery_id) DO NOTHING RETURNING delivery_id`,
         [delivery, projectId, event, JSON.stringify(payload)])
+      if (!claimed) return ctx.json({ok:true,deduped:true})
     }
-    await db.query(`UPDATE github_hooks SET events_received = events_received + 1, last_event_at = now() WHERE project_id = $1`, [projectId])
     let created = 0
     const p = payload as {
       action?: string
@@ -113,8 +115,15 @@ export function registerGithubRoutes(app: App, deps: GithubDeps): void {
         await engine.recordEvent(projectId, 'github.event', { event, actor, repo })
       }
     } catch (err) {
+      if (delivery) await db.query('DELETE FROM github_events WHERE project_id=$1 AND delivery_id=$2 AND NOT processed',[projectId,delivery])
       console.error('[github] 事件转换失败', (err as Error).message)
+      return ctx.json({error:'事件处理失败，请重新投递'}, 500)
     }
+    await db.tx(async tx => {
+      if (delivery) await tx.query('UPDATE github_events SET processed=true WHERE project_id=$1 AND delivery_id=$2',[projectId,delivery])
+      await tx.query('UPDATE github_hooks SET events_received=events_received+1, last_event_at=now() WHERE project_id=$1',[projectId])
+      await tx.query('UPDATE projects SET version=version+1 WHERE id=$1',[projectId])
+    })
     await engine.evaluateDue(projectId)
     await effects.processDue()
     ctx.json({ ok: true, event, triggers: created })
@@ -124,17 +133,18 @@ export function registerGithubRoutes(app: App, deps: GithubDeps): void {
   app.post('/api/projects/:id/github', async ctx => {
     const token = ctx.cookies['st_session'] ?? (ctx.req.headers['x-api-key'] as string | undefined) ?? ''
     const session = await db.query(
-      `SELECT s.user_id FROM login_sessions s JOIN members m ON m.project_id = $1 AND m.user_id = s.user_id
+      `SELECT s.user_id FROM login_sessions s JOIN projects p ON p.id = $1 AND p.owner_id = s.user_id
        WHERE s.id = $2 AND s.expires_at > now()`, [ctx.params.id, token])
-    if (session.length === 0) return ctx.json({ error: '请先登录且为项目成员' }, 401)
+    if (session.length === 0) return ctx.json({ error: '只有项目创建者可以绑定仓库' }, 403)
     const b = (ctx.body ?? {}) as { repo?: string }
     const repo = String(b.repo ?? '').trim()
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return ctx.json({ error: '仓库格式应为 owner/name' }, 400)
-    const secret = 'whsec_' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
+    const secret = 'whsec_' + randomBytes(24).toString('hex')
     await db.query(
       `INSERT INTO github_hooks (project_id, repo, secret) VALUES ($1,$2,$3)
-       ON CONFLICT (project_id) DO UPDATE SET repo = EXCLUDED.repo, secret = EXCLUDED.secret`,
+       ON CONFLICT (project_id) DO UPDATE SET repo = EXCLUDED.repo, secret = EXCLUDED.secret, events_received = 0, last_event_at = NULL`,
       [ctx.params.id, repo, secret])
+    await db.query('UPDATE projects SET version = version + 1 WHERE id = $1', [ctx.params.id])
     ctx.json({ ok: true, repo, secret, webhookUrl: `/hooks/github/${ctx.params.id}` })
   })
 }

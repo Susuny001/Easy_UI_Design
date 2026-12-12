@@ -20,7 +20,7 @@ if (proxyUrl.length > 0) {
   neonConfig.webSocketConstructor = function WsThroughProxy(url: string, protocols?: string | string[]) {
     return new ws(url, protocols, { agent })
   } as unknown as typeof WebSocket
-  console.log(`[db] WebSocket 经代理 ${proxyUrl} 隧道`)
+  console.log('[db] 已启用 WebSocket 代理')
 } else {
   neonConfig.webSocketConstructor = ws as unknown as typeof WebSocket
 }

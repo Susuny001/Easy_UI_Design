@@ -14,7 +14,7 @@
     <a href="/home">返回项目页</a>
     <button id="refresh">刷新</button>
   </div>
-  <div class="card">
+  <div class="card" style="overflow-x:auto">
     <h2>全站用户</h2>
     <div class="sub">管理员视角：所有注册账号、最近登录时间。删除账号会同时清理其会话、成员关系与名下项目（含工单数据）。</div>
     <table id="users">
@@ -31,7 +31,7 @@ const say = (t, ok) => { const m = $('msg'); m.textContent = t; m.className = 'm
 async function load() {
   const r = await fetch('/api/admin/users')
   if (r.status === 403) { say('你不是站点管理员', false); return }
-  if (r.status === 401) { location.href = '/login'; return }
+  if (r.status === 401) { location.replace('/login?next=/admin'); return }
   const { users } = await r.json()
   const tb = document.querySelector('#users tbody')
   tb.innerHTML = ''
