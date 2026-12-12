@@ -11,6 +11,7 @@
   <div class="topbar">
     <span class="brand">Super<em>-agent</em> 协作平台</span>
     <span class="spacer"></span>
+    <a id="adminLink" href="/admin" style="display:none">站点管理</a>
     <span id="who" class="chip"></span>
     <button id="logout">退出登录</button>
   </div>
@@ -45,6 +46,7 @@ async function load() {
   const me = await get('/api/me')
   if (me.user == null) { location.href = '/login'; return }
   $('who').textContent = me.user.name
+  if (me.isAdmin === true) $('adminLink').style.display = 'inline'
   const tb = document.querySelector('#projects tbody')
   tb.innerHTML = ''
   for (const p of me.projects) {

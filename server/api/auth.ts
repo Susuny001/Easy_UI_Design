@@ -2,6 +2,7 @@
 import type { Db } from '../db.js'
 import type { App, Ctx } from './http.js'
 import { readBody } from './http.js'
+import { isAdminEmail } from './admin.js'
 import {
   hashPassword, hashToken, inviteCode, isoOf, newSessionToken, newToken, nowIso, randomUUID,
   slugify, verifyPassword, verifyToken,
@@ -82,7 +83,10 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
     const r = rows[0] as Record<string, unknown>
     if (!verifyPassword(String(b.password ?? ''), String(r.pass_hash))) return ctx.json({ error: '邮箱或密码不对' }, 401)
     const token = newSessionToken()
-    await db.query(`INSERT INTO login_sessions (id, user_id, expires_at) VALUES ($1,$2, now() + interval '30 days')`, [token, String(r.id)])
+    await db.tx(async tx => {
+      await tx.query(`INSERT INTO login_sessions (id, user_id, expires_at) VALUES ($1,$2, now() + interval '30 days')`, [token, String(r.id)])
+      await tx.query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [String(r.id)])
+    })
     ctx.setCookie(COOKIE, token, { maxAge: 30 * 86400 })
     ctx.json({ ok: true, token, name: String(r.name) })
   })
@@ -102,7 +106,7 @@ export function registerAuthRoutes(app: App, { db, baseUrl }: AuthContext): void
        WHERE p.owner_id = $1 OR p.id IN (SELECT m2.project_id FROM members m2 WHERE m2.user_id = $1)
        ORDER BY p.created_at DESC`, [u.id])
     const rows = projects as Array<Record<string, unknown>>
-    ctx.json({ user: u, projects: rows.map(p => ({
+    ctx.json({ user: u, isAdmin: isAdminEmail(u.email), projects: rows.map(p => ({
       id: String(p.id), name: String(p.name), slug: String(p.slug),
       description: String(p.description ?? ''), memberCount: Number(p.member_count ?? 0),
     })) })

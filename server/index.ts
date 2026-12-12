@@ -17,6 +17,7 @@ import { registerAuthRoutes } from './api/auth.js'
 import { registerWorkbenchRoutes } from './api/workbench.js'
 import { registerAgentApi } from './api/agentapi.js'
 import { registerGithubRoutes } from './api/github.js'
+import { registerAdminRoutes } from './api/admin.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -51,6 +52,7 @@ export async function main(): Promise<void> {
   registerWorkbenchRoutes(app, { db, engine, stateView, versionCache })
   registerAgentApi(app, { db, engine, effects, versionBump: afterWrite })
   registerGithubRoutes(app, { db, engine, effects })
+  registerAdminRoutes(app, db)
 
   // ─── 页面路由 ───
   const webRoot = resolve(here, '..', 'web')
@@ -68,6 +70,7 @@ export async function main(): Promise<void> {
   app.get('/login', async ctx => { serveFile(ctx, webRoot, 'login.html', 'text/html; charset=utf-8') })
   app.get('/home', async ctx => { serveFile(ctx, webRoot, 'home.html', 'text/html; charset=utf-8') })
   app.get('/join/:code', async ctx => { serveFile(ctx, webRoot, 'join.html', 'text/html; charset=utf-8') })
+  app.get('/admin', async ctx => { serveFile(ctx, webRoot, 'admin.html', 'text/html; charset=utf-8') })
   app.get('/agent/:projectId', async ctx => {
     // 接入我的 AI：注入项目 id；页面自己带会话
     const html = readFileSync(join(webRoot, 'agent.html'), 'utf8')
@@ -97,7 +100,10 @@ export async function main(): Promise<void> {
       return
     }
     await db.query(`UPDATE login_sessions SET active_project = $1 WHERE id = $2`, [ctx.params.projectId, token])
+    // 关键修复：vite base:'./' 产出相对资源路径，在 /app/<uuid> 路径下会解析成
+    // /app/assets/…（404）导致整页空白 —— 注入前改写为根绝对路径。
     const shell = readFileSync(join(nexusRoot, 'index.html'), 'utf8')
+      .replace(/(src|href)="\.\//g, '$1="/')
       .replace('<head>', `<head><script>window.__DSH_A2A_KEY__=${JSON.stringify(token)};window.__ST_PROJECT__=${JSON.stringify(ctx.params.projectId)};</script>`)
     ctx.res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
     ctx.res.end(shell)

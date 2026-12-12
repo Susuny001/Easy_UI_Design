@@ -8,8 +8,12 @@ CREATE TABLE IF NOT EXISTS users (
   email text NOT NULL UNIQUE,
   name text NOT NULL,
   pass_hash text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_login_at timestamptz
 );
+
+-- 幂等补列（存量库自动升级）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS login_sessions (
   id text PRIMARY KEY,              -- 会话令牌（同时也是工作台 X-API-Key）
